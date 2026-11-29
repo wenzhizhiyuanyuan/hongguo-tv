@@ -8,9 +8,29 @@ def once(source, old, new):
 
 
 def transform_java(source):
+    source = once(source, 'return PlayerRendererPolicy.primaryPlayback()', 'return !"automatic".equals(customDecoderMode()) || PlayerRendererPolicy.primaryPlayback()')
     source = once(source, '    private ExoPlayer player;', '''    private ExoPlayer player;
     private final CustomPlaybackPolicy customPolicy = new CustomPlaybackPolicy();
     private String customSeriesId = "";
+    @JavascriptInterface public String customDecoderMode() {
+        return preferences.getString("custom_decoder_mode", "automatic");
+    }
+    @JavascriptInterface public boolean setCustomDecoderMode(String mode, boolean restart) {
+        if (!"automatic".equals(mode) && !"hardware".equals(mode) && !"software".equals(mode)) return false;
+        if (!preferences.edit().putString("custom_decoder_mode", mode).commit()) return false;
+        handler.post(() -> {
+            customPolicy.clear();
+            Session old = session;
+            if (!restart || old == null || destroyed) return;
+            long position = player != null && old.firstFrame && !old.live ? Math.max(0, player.getCurrentPosition()) : old.position;
+            Session next = new Session(++nextSessionGeneration, old.id, old.urls, old.headers,
+                    old.live, "software".equals(mode), "hardware".equals(mode), old.videoCodec, false);
+            next.customMode = mode; next.series = old.series; next.diagnosticId = old.diagnosticId;
+            next.position = position; next.wantsPlay = old.wantsPlay;
+            session = next; diagnosticFields = new JSONObject(); releasePlayer(); startCandidate(next);
+        });
+        return true;
+    }
     @JavascriptInterface public void customSeries(String value) {
         if (value == null || value.length() > 256) return;
         handler.post(() -> customSeriesId = value);
@@ -20,30 +40,36 @@ def transform_java(source):
     }
 ''')
     source = once(source, '        int decoderAttempt;', '''        int decoderAttempt;
-        String series = "", decoder = "", mime = "";
+        String series = "", decoder = "", mime = "", customMode = "automatic";
         Format customFormat;
         boolean customRetryPending;
         final java.util.Set<String> failedDecoders = new java.util.HashSet<>();
         final List<MediaCodecInfo> offeredDecoders = new ArrayList<>();''')
     source = once(source, '                String diagnosticId=data.optString("diagnostic_id","");', '''                session.series = customSeriesId;
+                session.customMode = customDecoderMode();
                 // Decoder selection captures a session. Rebuild across episodes so a
                 // previous episode's blacklist cannot affect this one; keep SurfaceView.
                 releasePlayer();
                 String diagnosticId=data.optString("diagnostic_id","");''')
     source = once(source, 'videoCodec,rememberedSoftwareHevc);', 'videoCodec,false);')
+    source = once(source, 'boolean preferHardwareHevc=hardwareHevcPreferred();', 'boolean preferHardwareHevc="hardware".equals(customDecoderMode());')
+    source = once(source, '"compatibility".equals(decoderMode()),preferHardwareHevc', '"software".equals(customDecoderMode()),preferHardwareHevc')
+    source = once(source, 'if(PlaybackCodecPolicy.platformSoftware(info.name)) software.add(info); else hardware.add(info);', 'if(info.softwareOnly) software.add(info); else hardware.add(info);')
     start = source.index('                return PlaybackCodecPolicy.decoderOrder(')
     end = source.index('\n            };', start)
     source = once(source, source[start:end], '''                if (!mime.startsWith("video/")) return PlaybackCodecPolicy.decoderOrder(mime,
                         Build.VERSION.SDK_INT, configuredTarget.hardwareHevc, hardware, software);
                 List<MediaCodecInfo> ordered = new ArrayList<>();
-                ordered.addAll(hardware); ordered.addAll(software);
+                if ("software".equals(configuredTarget.customMode)) ordered.addAll(software);
+                else ordered.addAll(PlaybackCodecPolicy.decoderOrder(mime, Build.VERSION.SDK_INT,
+                        configuredTarget.hardwareHevc, hardware, software));
                 java.util.Iterator<MediaCodecInfo> iterator = ordered.iterator();
                 while (iterator.hasNext()) {
                     MediaCodecInfo info = iterator.next();
                     if (configuredTarget.failedDecoders.contains(info.name) ||
-                            configuredTarget.customFormat != null && !info.isFormatSupported(configuredTarget.customFormat)) iterator.remove();
+                            configuredTarget.customFormat != null && mime.equals(configuredTarget.customFormat.sampleMimeType) && !CustomPlaybackPolicy.supports(info, configuredTarget.customFormat, configuredTarget.customMode)) iterator.remove();
                 }
-                String preferred = customPolicy.preferred(configuredTarget.series, mime);
+                String preferred = "automatic".equals(configuredTarget.customMode) ? customPolicy.preferred(configuredTarget.series, mime) : null;
                 for (int i = 0; i < ordered.size(); i++) if (ordered.get(i).name.equals(preferred)) {
                     ordered.add(0, ordered.remove(i)); break;
                 }
@@ -76,12 +102,19 @@ def transform_java(source):
                     }
                     recordTrackDiagnostics(current,tracks);
                 }''')
+    source = once(source, 'hasExceedsCapabilitiesHevc(tracks), current.firstFrame', 'hasExceedsCapabilitiesHevc(tracks) && !customHasCompatibleDecoder(current), current.firstFrame')
     old = '''                    retrySoftwareHevc(current);'''
     source = once(source, old, '''                    if (!customRetryDecoder(current)) fail(current,"decoder",PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED);''')
     source = once(source, 'current.firstFrame=true;clearTimeout();', '''current.firstFrame=true;clearTimeout();
                 customPolicy.remember(current.series, current.mime, current.decoder);''')
     source = once(source, 'private boolean current(){Session current=session;return !destroyed&&current!=null&&player==active&&currentMediaMatches(current);}', 'private boolean current(){Session current=session;return !destroyed&&current!=null&&!current.customRetryPending&&player==active&&currentMediaMatches(current);}')
-    source = once(source, '    private void retry(Session target,String kind,int code){', '''    private boolean customRetryDecoder(Session target) {
+    source = once(source, '    private void retry(Session target,String kind,int code){', '''    private boolean customHasCompatibleDecoder(Session target) {
+        if (target.customFormat == null) return false;
+        for (MediaCodecInfo info : target.offeredDecoders)
+            if (!target.failedDecoders.contains(info.name) && CustomPlaybackPolicy.supports(info, target.customFormat, target.customMode)) return true;
+        return false;
+    }
+    private boolean customRetryDecoder(Session target) {
         if (session != target || destroyed) return false;
         if (target.customRetryPending) return true;
         String failed = target.decoder;
@@ -179,4 +212,10 @@ def transform_app(source):
 
 
 def transform_native(source):
-    return once(source, "        if (fixedNative) {\n          state.paused = true;", "        if (fixedNative || detail.decoder_exhausted) {\n          state.paused = true;")
+    source = once(source, '    enableNative: function () { return startNativeFallback(true); }', '''    applyCustomDecoderMode: function () {
+      if (isNative()) return true;
+      nativeAttempted = false;
+      return startNativeFallback(true, 'decoder_selection');
+    },
+    enableNative: function () { return startNativeFallback(true); }''')
+    return once(source, "        if (fixedNative) {\n          state.paused = true;", "        if (fixedNative || detail.decoder_exhausted || bridge.customDecoderMode && bridge.customDecoderMode() !== 'automatic') {\n          state.paused = true;")

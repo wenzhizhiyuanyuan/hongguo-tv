@@ -4,7 +4,8 @@
  */
 (function () {
   'use strict';
-  var runtime, root, rail, header, title, subtitle, home, mine, status;
+  var runtime, root, rail, home, mine, status, settings, settingsNav, settingsBody, settingsRows, originalSettings;
+  var settingsGroup = 0, settingsButtons = [];
   var pendingInitialFocus = true, returnScreen = 'home', lastLayout = '', screen = 'home', current = null, initialized = false, lastContent = null, lastPage = null;
   var nav = [], shelves = {}, metrics = {};
   var destinations = [['home','⌂','首页'],['feed','▷','随心看'],['browse','▦','找剧'],['search','⌕','搜索'],['rank','≋','排行榜'],['mine','♡','我的'],['pair','▣','扫码'],['settings','⚙','设置']];
@@ -22,6 +23,7 @@
       if (node.offsetLeft < parent.scrollLeft) parent.scrollLeft = node.offsetLeft;
       else if (node.offsetLeft + node.offsetWidth > parent.scrollLeft + parent.clientWidth) parent.scrollLeft = node.offsetLeft + node.offsetWidth - parent.clientWidth;
     }
+    if (settingsBody && settingsBody.contains(node) && node.scrollIntoView) node.scrollIntoView(false);
     if (home && home.contains(node)) {
       var r = node.getBoundingClientRect(), bounds = home.getBoundingClientRect();
       if (r.bottom > bounds.bottom) home.scrollTop += r.bottom - bounds.bottom + 18;
@@ -98,12 +100,64 @@
       var b=action('', 'custom-mine-'+d[0],function(){screen=d[0];call('navigate',d[0]);render(runtime.presentation());},'custom-shell-mine-tile');b.appendChild(element('span','custom-shell-tile-icon',d[1]));b.appendChild(element('strong','',d[2]));metrics[d[0]+'Count']=element('small','','');b.appendChild(metrics[d[0]+'Count']);tiles.appendChild(b);
     });mine.appendChild(tiles);root.appendChild(mine);
   }
+  function buildSettings() {
+    settings=element('section','custom-shell-settings');settings.setAttribute('aria-label','设置');
+    settingsNav=element('nav','custom-settings-nav');settingsNav.setAttribute('aria-label','设置分类');
+    settingsBody=element('div','custom-settings-body');settingsRows=element('div','custom-settings-rows');settingsBody.appendChild(settingsRows);
+    originalSettings=document.getElementById('settings-page');
+    if(originalSettings){
+      var cards=originalSettings.querySelectorAll('.settings-card');
+      for(var c=0;c<cards.length;c++){
+        var id=cards[c].id, group=4;
+        if(id==='app-update-card'||id==='system-announcements-card')group=0;
+        else if(/^(playback-repair|recommendation-direction|auto-cinema|recommendation-auto-cinema|portrait-background|danmaku-region|danmaku-size|episode-prefetch|playback-route)-/.test(id))group=1;
+        else if(id==='language-settings')group=2;
+        else if(id==='startup-page-settings'||id==='sidebar-display-settings'||id==='hevc-playback-settings')group=-1;
+        cards[c].setAttribute('data-settings-group',String(group));
+      }
+      settingsBody.appendChild(originalSettings);
+    }
+    ['应用更新','播放','外观与操作','账户','关于应用'].forEach(function(label,index){
+      var b=action(label,'custom-settings-category-'+index,function(){showSettingsGroup(index);focus(Array.prototype.slice.call(settingsBody.querySelectorAll('button')).filter(visible)[0]||b);},'custom-settings-category');
+      b.addEventListener('focus',function(){showSettingsGroup(index);});settingsButtons.push(b);settingsNav.appendChild(b);
+    });settings.appendChild(settingsNav);settings.appendChild(settingsBody);root.appendChild(settings);showSettingsGroup(0);
+  }
+  function settingRow(label,description,fn) {
+    var row=action('','custom-setting-'+settingsRows.children.length,fn,'custom-setting-row');
+    row.appendChild(element('strong','',label));if(description)row.appendChild(element('small','',description));settingsRows.appendChild(row);return row;
+  }
+  function showSettingsGroup(index) {
+    if(settingsBody.getAttribute('data-group')===String(index))return;
+    settingsGroup=index;settingsBody.setAttribute('data-group',String(index));settingsRows.textContent='';settingsBody.scrollTop=0;
+    if(originalSettings){var cards=originalSettings.querySelectorAll('[data-settings-group]');for(var c=0;c<cards.length;c++)cards[c].classList.toggle('custom-setting-other-group',cards[c].getAttribute('data-settings-group')!==String(index));}
+    for(var i=0;i<settingsButtons.length;i++){settingsButtons[i].classList.toggle('is-selected',i===index);settingsButtons[i].setAttribute('aria-current',i===index?'true':'false');}
+    if(index===0){
+      settingRow('手机遥控 / 扫码连接','手机与电视连接同一局域网',function(){choose('pair');});
+    }else if(index===1){
+      settingRow('解码方式','选择适合当前电视的解码方式',function(){if(window.HongguoCustomUI&&window.HongguoCustomUI.openDecoderSettings)window.HongguoCustomUI.openDecoderSettings();});
+      settingsRows.appendChild(element('p','custom-settings-note','清晰度、倍速、画面模式和弹幕可在播放菜单中调整。'));
+    }else if(index===2){
+      settingRow('界面主题','经典黑 · 纯净白 · 暖米色 · 森林绿 · 深海蓝',function(){call('theme');});
+      settingsRows.appendChild(element('p','custom-settings-note','启动后进入首页，优先继续上次观看。'));
+    }else if(index===3){
+      settingRow('儿童模式 · 家长密码与片单','验证家长密码后管理儿童模式',function(){if(window.HongguoChildUI)window.HongguoChildUI.openParent();});
+      settingRow('登录与账户管理','查看当前账户及登录状态',function(){choose('account');});
+      settingRow('手机控制台','搜索 / 遥控 / 片单',function(){choose('pair');});
+    }else{
+      settingsRows.appendChild(element('p','custom-settings-note','hongguoTV · 非官方客户端'));
+      settingsRows.appendChild(element('p','custom-settings-note','Android TV 定制界面 · GPL-3.0'));
+      settingRow('手机遥控 / 扫码连接','连接手机管理片单',function(){choose('pair');});
+    }
+  }
   function init() {
     if(initialized || /(?:[?&])ui=upstream(?:&|$)/.test(window.location.search))return;runtime=window.HongguoCustomRuntime;if(!runtime || !runtime.presentation || !runtime.ui)return;initialized=true;
     document.documentElement.classList.add('custom-shell-enabled');buildRail();
-    root=element('div','custom-shell-content');header=element('header','custom-shell-header');var headings=element('div','');title=element('h1','','首页');subtitle=element('p','','好故事，随时开场');headings.appendChild(title);headings.appendChild(subtitle);header.appendChild(headings);
-    header.appendChild(action('◐ 外观','custom-shell-theme',function(){call('theme');},'custom-shell-theme'));root.appendChild(header);
-    status=element('p','custom-shell-status');status.setAttribute('role','status');root.appendChild(status);buildHome();buildMine();document.querySelector('.main-surface').appendChild(root);
+    [['search-pagination','search-results'],['rank-pagination','rank-list'],['new-pagination','new-grid'],['calendar-pagination','calendar-list'],['library-pagination','library-grid'],['follow-pagination','follow-grid'],['reservation-pagination','reservation-list']].forEach(function(pair){
+      var message=document.getElementById(pair[0]),content=document.getElementById(pair[1]);
+      if(message&&content&&message.parentNode===content.parentNode)content.parentNode.insertBefore(message,content);
+    });
+    root=element('div','custom-shell-content');
+    status=element('p','custom-shell-status');status.setAttribute('role','status');root.appendChild(status);buildHome();buildMine();buildSettings();document.querySelector('.main-surface').appendChild(root);
     call('navigate', 'recommend');
     if(runtime.subscribe)runtime.subscribe(render);else render(runtime.presentation());if(pendingInitialFocus)focus(activeSidebar());
   }
@@ -116,10 +170,8 @@
     if (state.player) screen = 'player';
     lastPage=state.page;
     document.documentElement.setAttribute('data-custom-screen',screen);alignHero();
-    var labels={home:['首页','好故事，随时开场'],feed:['随心看','上下切集 · 确定打开播放菜单'],mine:['我的','收藏喜欢的故事，接着上次看到的地方'],browse:['找剧','发现下一部想看的好剧'],search:['搜索','输入片名，找到你的故事'],rank:['排行榜','大家都在看的精彩短剧'],settings:['设置','让电视更合你的习惯']};
-    var heading=labels[screen]||[screen==='history'?'观看历史':screen==='favorites'?'我的收藏':screen==='account'?'我的账户':screen==='follows'?'我的追更':'红果短剧',''];text(title,heading[0]);text(subtitle,heading[1]);
     for(var i=0;i<nav.length;i++){var d=nav[i].getAttribute('data-destination'),selected=d===screen||(d==='mine'&&['history','favorites','account','follows'].indexOf(screen)>=0);nav[i].classList.toggle('is-selected',selected);nav[i].setAttribute('aria-current',selected?'page':'false');}
-    var message=state.error ? String(state.error) : state.busy?'正在加载…':'';text(status,message);status.style.display=message?'':'none';
+    var message=(screen==='home'||screen==='mine')?(state.error ? String(state.error) : state.busy?'正在加载…':''):'';text(status,message);status.style.display=message?'':'none';document.documentElement.classList.toggle('custom-shell-has-status',!!message);
     updateShelf('history',state.history);updateShelf('feed',state.feed);
     if (pendingInitialFocus && screen === 'home' && state.history && state.history.length && (!state.child || !state.child.enabled)) {
       // Apply after upstream navigation has restored its own sidebar focus.
@@ -134,7 +186,7 @@
   }
   function activeSidebar(){for(var i=0;i<nav.length;i++)if(nav[i].classList.contains('is-selected'))return nav[i];return nav[0]||null;}
   function visible(n){return n&&!n.disabled&&n.getClientRects().length>0;}
-  function firstContentFocus(){if(lastContent&&document.documentElement.contains(lastContent)&&visible(lastContent))return lastContent;var area=screen==='home'?home:screen==='mine'?mine:null;return area&&area.querySelector('button:not([disabled])')||null;}
+  function firstContentFocus(){if(lastContent&&document.documentElement.contains(lastContent)&&visible(lastContent))return lastContent;var area=screen==='home'?home:screen==='mine'?mine:screen==='settings'?settings:null;return area&&area.querySelector('button:not([disabled])')||null;}
   function beforeKey(key,repeat){
     if(!initialized || runtime.presentation().overlay)return false;var active=document.activeElement;
     if(!rail.contains(active)&&!root.contains(active))return false;
@@ -142,6 +194,14 @@
     var direction={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[key];if(!direction)return false;
     if(rail.contains(active)){
       var idx=nav.indexOf(active);if(direction==='up')focus(nav[Math.max(0,idx-1)]);else if(direction==='down')focus(nav[Math.min(nav.length-1,idx+1)]);else if(direction==='right'){var target=firstContentFocus();if(target)focus(target);else return false;}return true;
+    }
+    if(screen==='settings'&&settings.contains(active)){
+      var categories=settingsButtons, rows=Array.prototype.slice.call(settingsBody.querySelectorAll('button,input,select')).filter(visible);
+      var inCategories=settingsNav.contains(active), entries=inCategories?categories:rows, position=entries.indexOf(active);
+      if(direction==='left')focus(inCategories?activeSidebar():categories[settingsGroup]);
+      else if(direction==='right'){if(inCategories)focus(rows[0]);}
+      else focus(entries[Math.max(0,Math.min(entries.length-1,position+(direction==='up'?-1:1)))]);
+      return true;
     }
     if(direction==='left' && active.parentNode && active.parentNode.querySelector('button')===active && (active.parentNode.classList.contains('custom-shell-track') || active.parentNode.classList.contains('custom-shell-actions') || active.parentNode.classList.contains('custom-shell-mine-tiles'))) { focus(activeSidebar()); return true; }
     var nodes=root.querySelectorAll('button'), origin=active.getBoundingClientRect(),best=null,score=Infinity;
@@ -151,6 +211,6 @@
     }
     if(best)focus(best);else if(direction==='left'||direction==='up')focus(activeSidebar());return true;
   }
-  function beforeBack(){if(!initialized||runtime.presentation().overlay)return false;if(screen==='mine'||screen==='feed'){choose('home');return true;}if(screen==='home'&&!rail.contains(document.activeElement)){focus(activeSidebar());return true;}return false;}
+  function beforeBack(){if(!initialized||runtime.presentation().overlay)return false;if(screen==='settings'){if(settingsBody.contains(document.activeElement)){focus(settingsButtons[settingsGroup]);return true;}choose('home');return true;}if(screen==='mine'||screen==='feed'){choose('home');return true;}if(screen==='home'&&!rail.contains(document.activeElement)){focus(activeSidebar());return true;}return false;}
   window.HongguoCustomShell={init:init,beforeKey:beforeKey,beforeBack:beforeBack,activeSidebar:activeSidebar,firstContentFocus:firstContentFocus,render:render,enterPlayer:enterPlayer};
 })();

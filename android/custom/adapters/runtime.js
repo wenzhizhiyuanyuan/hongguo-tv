@@ -193,6 +193,10 @@
         } else if (action === 'panel') {
           requirePlayer(command);
           if (command.value === 'episodes') openDetail(currentItem(), 'episodes', document.getElementById('hero-feed-focus'));
+          else if (command.value === 'series') {
+            if (childState().enabled) fail('儿童模式下请由家长将系列剧加入白名单');
+            openDetail(currentItem(), 'series', document.getElementById('hero-feed-focus'));
+          }
           else if (command.value === 'details') returnToDetail();
           else if (command.value === 'speed' || command.value === 'quality') openPlayerOptions(command.value);
           else if (command.value === 'danmaku') {

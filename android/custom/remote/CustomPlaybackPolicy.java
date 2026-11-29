@@ -14,6 +14,19 @@ final class CustomPlaybackPolicy {
     private final Map<String, String> successful = new LinkedHashMap<String, String>(32, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, String> entry) { return size() > 64; }
     };
+    // Match the reference Android renderer: an overstated HEVC level alone is
+    // not a profile/size mismatch. Keep profile and size/rate checks intact.
+    static boolean supports(androidx.media3.exoplayer.mediacodec.MediaCodecInfo codec,
+                            androidx.media3.common.Format format, String mode) {
+        if ("software".equals(mode) && !codec.softwareOnly) return false;
+        try { if (codec.isFormatSupported(format)) return true; }
+        catch (androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException ignored) { return false; }
+        if (!codec.softwareOnly && !(codec.hardwareAccelerated && "video/hevc".equals(format.sampleMimeType))) return false;
+        if (!(codec.softwareOnly && codec.getProfileLevels().length == 0) && !codec.isFormatFunctionallySupported(format)) return false;
+        if (format.width <= 0 || format.height <= 0) return codec.softwareOnly;
+        return codec.isVideoSizeAndRateSupportedV21(format.width, format.height, format.frameRate);
+    }
+    void clear() { successful.clear(); }
     String preferred(String series, String mime) { return successful.get(series + "|" + mime); }
     void remember(String series, String mime, String decoder) {
         if (!series.isEmpty() && mime != null && decoder != null && !decoder.isEmpty()) successful.put(series + "|" + mime, decoder);

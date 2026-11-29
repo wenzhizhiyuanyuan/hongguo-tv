@@ -71,6 +71,36 @@
     if (!result || !result.ok) { notify(result && (result.error || result.message) || '操作未完成'); return false; }
     return true;
   }
+  function openDecoderSettings() {
+    if (drawer) closeDrawer();
+    var bridge = window.HongguoNativePlayer;
+    if (!bridge || typeof bridge.setCustomDecoderMode !== 'function') { notify('此安装包不支持解码设置，请更新定制版'); return; }
+    var state = window.HongguoCustomRuntime.snapshot();
+    var selected = bridge.customDecoderMode();
+    returnFocus = document.activeElement;
+    drawer = document.createElement('div'); drawer.className = 'custom-overlay';
+    drawer.setAttribute('role', 'dialog'); drawer.setAttribute('aria-modal', 'true'); drawer.setAttribute('aria-label', '解码方式');
+    var panel = document.createElement('section'); panel.className = 'custom-panel';
+    var title = document.createElement('h2'); title.textContent = '解码方式'; panel.appendChild(title);
+    var modes = [['automatic', '自动（推荐）'], ['hardware', '尝试兼容硬解（HEVC）'], ['software', '强制软件解码']];
+    modes.forEach(function (mode) {
+      var choice = button(mode[1], 'custom-theme-choice', function () {
+        try {
+          var adapter = window.HongguoNativePlaybackAdapter;
+          if (!bridge.setCustomDecoderMode(mode[0], !!(state.active && adapter && adapter.isNative()))) { notify('解码设置未保存'); return; }
+          if (state.active && adapter && !adapter.isNative() && !adapter.applyCustomDecoderMode()) { notify('设置已保存，将于下次播放生效'); closeDrawer(); return; }
+          closeDrawer(); notify('已切换为' + mode[1]);
+        } catch (error) { notify('切换解码方式失败'); }
+      });
+      choice.setAttribute('data-decoder', mode[0]); choice.setAttribute('data-focus', 'custom-decoder-' + mode[0]);
+      choice.setAttribute('aria-pressed', selected === mode[0] ? 'true' : 'false');
+      choice.classList.toggle('is-selected', selected === mode[0]); panel.appendChild(choice);
+    });
+    var hint = document.createElement('p'); hint.textContent = '切换后保留播放进度。软解依赖设备提供的解码器；不支持当前格式时可尝试自动模式。'; panel.appendChild(hint);
+    panel.appendChild(button('返回', 'custom-close', closeDrawer));
+    drawer.appendChild(panel); document.body.appendChild(drawer);
+    focus(drawer.querySelector('[data-decoder="' + selected + '"]') || panel.querySelector('button'));
+  }
   function openMenu(pause) {
     if (!initialized) return false;
     if (drawer) return true;
@@ -92,6 +122,8 @@
         if (action === 'toggle') {
           var current = runtime.snapshot();
           if (runCommand(pause ? 'resume' : (current.playing ? 'pause' : 'resume'), null, identity)) closeDrawer();
+        } else if (action === 'decoder') {
+          closeDrawer(); openDecoderSettings();
         } else {
           closeDrawer(); runCommand('panel', value, identity);
         }
@@ -104,8 +136,10 @@
     add(!pause && current.playing ? 'Ⅱ' : '▶', !pause && current.playing ? '暂停' : '继续播放', 'toggle');
     add('▤', '剧集详情', 'panel', 'details');
     add('▦', '选集', 'panel', 'episodes');
+    if (!state.child || !state.child.enabled) add('▤', '系列剧', 'panel', 'series');
     add('»', '倍速', 'panel', 'speed');
     add('HD', '清晰度', 'panel', 'quality');
+    add('⚙', '解码方式', 'decoder');
     if (!state.child || !state.child.enabled) add('≡', '弹幕', 'panel', 'danmaku');
     add('···', '更多', 'panel', 'more');
     panel.appendChild(row);
@@ -217,5 +251,5 @@
     }
     return false;
   }
-  window.HongguoCustomUI = { init: init, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: closeDrawer, openMenu: openMenu, openAppearance: openAppearance };
+  window.HongguoCustomUI = { init: init, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: closeDrawer, openMenu: openMenu, openAppearance: openAppearance, openDecoderSettings: openDecoderSettings };
 })();

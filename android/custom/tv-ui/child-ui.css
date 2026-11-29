@@ -16,3 +16,7 @@ html:not(.custom-child-enabled) .child-parent-button{top:auto;bottom:20px;right:
 html.custom-child-enabled #end-recommendations,html.custom-child-enabled #actor-works-modal,html.custom-child-enabled #detail-cast,html.custom-child-enabled .detail-actors,html.custom-child-enabled #detail-discussion,html.custom-child-enabled .detail-series{display:none!important}
 
 .child-recovery-keypad{width:368px}.child-recovery-keypad>button{width:80px;height:36px;margin:4px}
+/* Parent management belongs to settings; only child mode needs a protected entry. */
+html:not(.custom-child-home) .child-parent-button{display:none!important}
+.child-home{padding-top:68px}
+.child-home h2:first-child{margin-top:0}
