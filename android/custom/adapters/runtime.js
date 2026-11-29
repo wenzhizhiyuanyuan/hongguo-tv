@@ -40,6 +40,13 @@
         // Covers stay on the TV; remote clients must not become content API clients.
         episodes: Number(item.episode_count) || 0, favorite: !!(entry && entry.favorite_at) };
     }
+    function playbackStatus() {
+      var panel = document.getElementById('player-status'), copy = document.getElementById('player-status-text');
+      var shown = !!(panel && panel.classList && !panel.classList.contains('is-hidden'));
+      var failed = !!(activePlayback && activePlayback.presentation && activePlayback.presentation.failed);
+      return { message: shown && copy ? text(copy.textContent, 500) : '', failed: failed,
+        buffering: shown && !failed && !!(panel && panel.classList && panel.classList.contains('is-loading')) };
+    }
     function snapshot(command) {
       var video = document.getElementById('hero-video');
       var item = currentItem(), p = pager(), data = accountData || {};
@@ -57,6 +64,9 @@
         seriesId: text(item.series_id, 40), title: text(item.title),
         episode: Number(activePlayback && activePlayback.episode) || 0,
         episodes: Number(item.episode_count) || 0,
+        status: playbackStatus().message, errorPlayback: playbackStatus().failed, buffering: playbackStatus().buffering,
+        defaultSpeed: typeof playbackPreferences !== 'undefined' ? playbackPreferences.speed : 1,
+        defaultQuality: typeof playbackPreferences !== 'undefined' ? playbackPreferences.quality : '',
         playing: !!(isPlaybackPage() && video && !video.paused),
         active: !!(isPlaybackPage() && activePlayback),
         canOpenMenu: !!(playbackCommandMenuAvailable() && !detailModalOpen && !playerOptionsOpen && !confirmOpen &&
@@ -308,6 +318,33 @@
       return function () { var index = listeners.indexOf(listener); if (index >= 0) listeners.splice(index, 1); };
     }
     function ui(action, arg) {
+      if (['seekTo', 'comments', 'retry', 'defaultSpeed', 'defaultQuality'].indexOf(action) >= 0) {
+        try {
+          var video = document.getElementById('hero-video');
+          var active = !!(isPlaybackPage() && activePlayback && childAllows(activePlayback.item));
+          if (action === 'defaultSpeed') {
+            if (playbackSpeeds.indexOf(arg) < 0) fail('不支持的倍速');
+            if (active) { video.playbackRate = arg; video.defaultPlaybackRate = arg; }
+            playbackPreferences.speed = arg; savePlaybackPreferences(); updatePlaybackControls();
+          } else if (action === 'defaultQuality') {
+            if (typeof arg !== 'string' || !/^(?:|360P|480P|540P|720P|1080P|1440P|2160P)$/.test(arg)) fail('不支持的清晰度');
+            if (active && (arg === '' || playbackQualities.indexOf(arg) >= 0)) chooseOption('quality', arg);
+            else { playbackPreferences.quality = arg; savePlaybackPreferences(); }
+          } else {
+            if (!active) fail('当前没有可操作的播放');
+            if (action === 'seekTo') { if (!finite(arg) || !seekTo(arg, false)) fail('尚不能快进或快退'); }
+            else if (action === 'comments') {
+              if (childState().enabled) fail('儿童模式下评论不可用');
+              openDiscussion(document.getElementById('hero-feed-focus'));
+            } else {
+              var retry = document.getElementById('player-retry');
+              if (!retry || retry.classList.contains('is-hidden')) fail('当前无需重试');
+              retry.click();
+            }
+          }
+          notify(); return { ok: true };
+        } catch (error) { return { ok: false, error: text(error.message || '操作失败', 300) }; }
+      }
       if (action === 'layout') {
         if (document.documentElement.getAttribute('data-custom-screen') === 'home') document.getElementById('hero-video').pause();
         syncNativePlayerBounds(); return;

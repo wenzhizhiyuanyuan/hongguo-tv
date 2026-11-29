@@ -102,6 +102,7 @@
     focus(drawer.querySelector('[data-decoder="' + selected + '"]') || panel.querySelector('button'));
   }
   function openMenu(pause) {
+    if (window.HongguoCustomPlayback && window.HongguoCustomPlayback.openMenu(pause)) return true;
     if (!initialized) return false;
     if (drawer) return true;
     var runtime = window.HongguoCustomRuntime;
@@ -220,6 +221,7 @@
   function beforeKey(key, repeat) {
     if (!initialized) return false;
     var active = document.activeElement;
+    if (!drawer && window.HongguoCustomPlayback && window.HongguoCustomPlayback.beforeKey(key, repeat)) return true;
     if (drawer) {
       if (key === 'ContextMenu') return true;
       if (key === 'Escape' || key === 'Backspace') return closeDrawer();
@@ -251,5 +253,5 @@
     }
     return false;
   }
-  window.HongguoCustomUI = { init: init, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: closeDrawer, openMenu: openMenu, openAppearance: openAppearance, openDecoderSettings: openDecoderSettings };
+  window.HongguoCustomUI = { init: init, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: function () { return closeDrawer() || !!(window.HongguoCustomPlayback && window.HongguoCustomPlayback.beforeBack()); }, openMenu: openMenu, openAppearance: openAppearance, openDecoderSettings: openDecoderSettings };
 })();

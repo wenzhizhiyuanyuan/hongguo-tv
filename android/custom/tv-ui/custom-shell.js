@@ -110,7 +110,8 @@
       for(var c=0;c<cards.length;c++){
         var id=cards[c].id, group=4;
         if(id==='app-update-card'||id==='system-announcements-card')group=0;
-        else if(/^(playback-repair|recommendation-direction|auto-cinema|recommendation-auto-cinema|portrait-background|danmaku-region|danmaku-size|episode-prefetch|playback-route)-/.test(id))group=1;
+        else if(id==='playback-route-settings')group=-1;
+        else if(/^(playback-repair|recommendation-direction|auto-cinema|recommendation-auto-cinema|portrait-background|danmaku-region|danmaku-size|episode-prefetch)-/.test(id))group=1;
         else if(id==='language-settings')group=2;
         else if(id==='startup-page-settings'||id==='sidebar-display-settings'||id==='hevc-playback-settings')group=-1;
         cards[c].setAttribute('data-settings-group',String(group));
@@ -134,10 +135,19 @@
     if(index===0){
       settingRow('手机遥控 / 扫码连接','手机与电视连接同一局域网',function(){choose('pair');});
     }else if(index===1){
-      settingRow('解码方式','选择适合当前电视的解码方式',function(){if(window.HongguoCustomUI&&window.HongguoCustomUI.openDecoderSettings)window.HongguoCustomUI.openDecoderSettings();});
-      settingsRows.appendChild(element('p','custom-settings-note','清晰度、倍速、画面模式和弹幕可在播放菜单中调整。'));
+      var playback=window.HongguoCustomPlayback, preferences=playback?playback.preferences():{}, snapshot=runtime.snapshot();
+      function pick(kind){if(playback)playback.openChoice(kind);}
+      settingRow('默认清晰度  ·  '+(snapshot.defaultQuality||'自动'),'按设备能力选择清晰度',function(){pick('quality');});
+      settingRow('默认倍速  ·  '+(snapshot.defaultSpeed||1)+'×','应用于后续播放',function(){pick('speed');});
+      if(!snapshot.child||!snapshot.child.enabled)settingRow('弹幕设置','开关 / 显示区域 / 字号',function(){pick('danmaku');});
+      settingRow('画面模式','完整画面 / 等比铺满 / 拉伸铺满',function(){pick('frame');});
+      settingRow('画面旋转  ·  '+(preferences.rotation||0)+'°','仅旋转视频',function(){pick('rotation');});
+      settingRow('解码方式','自动 / 尝试兼容硬解（HEVC） / 强制软件解码',function(){if(window.HongguoCustomUI)window.HongguoCustomUI.openDecoderSettings();});
+      function toggle(label,key){var row=settingRow(label+'  ·  '+(preferences[key]?'开启':'关闭'),'',function(){if(!playback)return;playback.setPreference(key,!preferences[key]);row.querySelector('strong').textContent=label+'  ·  '+(preferences[key]?'开启':'关闭');});}
+      toggle('常驻播放进度','alwaysProgress');toggle('自动连播','autoNext');toggle('跨季自动连播（需开启自动连播）','seasonAutoplay');
     }else if(index===2){
       settingRow('界面主题','经典黑 · 纯净白 · 暖米色 · 森林绿 · 深海蓝',function(){call('theme');});
+      settingRow('播放时钟','关闭 / 操作时显示 / 始终显示',function(){if(window.HongguoCustomPlayback)window.HongguoCustomPlayback.openChoice('clock');});
       settingsRows.appendChild(element('p','custom-settings-note','启动后进入首页，优先继续上次观看。'));
     }else if(index===3){
       settingRow('儿童模式 · 家长密码与片单','验证家长密码后管理儿童模式',function(){if(window.HongguoChildUI)window.HongguoChildUI.openParent();});

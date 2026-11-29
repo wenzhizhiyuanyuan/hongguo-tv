@@ -2,7 +2,6 @@ package rocks.aston.hongguotv;
 
 import android.app.ActivityManager;
 import android.content.Context;
-import android.media.MediaCodecList;
 import android.media.MediaCodecInfo;
 import org.json.JSONObject;
 import java.util.LinkedHashMap;
@@ -10,7 +9,7 @@ import java.util.Map;
 
 /** Device facts only; no transport, resolver, or process-wide persisted guesses. */
 final class CustomPlaybackPolicy {
-    private static String cachedCapabilities;
+    private static final Map<Boolean, String> cachedCapabilities = new java.util.HashMap<>();
     private final Map<String, String> successful = new LinkedHashMap<String, String>(32, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, String> entry) { return size() > 64; }
     };
@@ -26,37 +25,44 @@ final class CustomPlaybackPolicy {
         if (format.width <= 0 || format.height <= 0) return codec.softwareOnly;
         return codec.isVideoSizeAndRateSupportedV21(format.width, format.height, format.frameRate);
     }
-    void clear() { successful.clear(); }
-    String preferred(String series, String mime) { return successful.get(series + "|" + mime); }
-    void remember(String series, String mime, String decoder) {
+    synchronized void clear() { successful.clear(); }
+    synchronized String preferred(String series, String mime) { return successful.get(series + "|" + mime); }
+    synchronized void remember(String series, String mime, String decoder) {
         if (!series.isEmpty() && mime != null && decoder != null && !decoder.isEmpty()) successful.put(series + "|" + mime, decoder);
     }
-    void forget(String series, String mime, String decoder) {
+    synchronized void forget(String series, String mime, String decoder) {
         String key = series + "|" + mime;
         if (decoder != null && decoder.equals(successful.get(key))) successful.remove(key);
     }
-    static synchronized String capabilities(Context context) {
-        if (cachedCapabilities != null) return cachedCapabilities;
+    static long pixelBudget(Context context, boolean softwareOnly) {
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        if (manager != null) manager.getMemoryInfo(memory);
+        boolean is32Bit = android.os.Build.VERSION.SDK_INT >= 23 ? !android.os.Process.is64Bit() :
+                android.os.Build.SUPPORTED_64_BIT_ABIS.length == 0;
+        if (manager != null && manager.isLowRamDevice() || is32Bit && softwareOnly ||
+                is32Bit && memory.totalMem > 0 && memory.totalMem <= 1536L * 1024 * 1024) return 1280L * 720;
+        return memory.totalMem > 0 && memory.totalMem < 2L * 1024 * 1024 * 1024 ? 1920L * 1080 : 3840L * 2160;
+    }
+    static synchronized String capabilities(Context context, boolean softwareOnly) {
+        String cached = cachedCapabilities.get(softwareOnly);
+        if (cached != null) return cached;
         JSONObject result = new JSONObject();
         try {
-            ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-            ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-            if (manager != null) manager.getMemoryInfo(memory);
-            // Conservative decoded-frame budget on low-memory Android 6 TVs.
-            long budget = manager != null && manager.isLowRamDevice() ? 1280L * 720 :
-                    memory.totalMem > 0 && memory.totalMem < 2L * 1024 * 1024 * 1024 ? 1920L * 1080 : 3840L * 2160;
-            result.put("max_pixels", budget);
-            MediaCodecInfo[] codecs = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+            long budget = pixelBudget(context, softwareOnly);
+            result.put("max_pixels", budget).put("software_only", softwareOnly);
             for (String mime : new String[]{"video/avc", "video/hevc"}) {
                 org.json.JSONArray sizes = new org.json.JSONArray();
+                java.util.List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> codecs =
+                        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false);
                 for (int height : new int[]{360, 480, 540, 720, 1080, 1440, 2160}) {
                     int width = ((height * 16 / 9) + 1) & ~1;
                     if ((long) width * height > budget) continue;
                     boolean supported = false;
-                    for (MediaCodecInfo codec : codecs) {
-                        if (codec.isEncoder()) continue;
+                    for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo codec : codecs) {
+                        if (softwareOnly && !codec.softwareOnly) continue;
                         try {
-                            MediaCodecInfo.VideoCapabilities video = codec.getCapabilitiesForType(mime).getVideoCapabilities();
+                            MediaCodecInfo.VideoCapabilities video = codec.capabilities == null ? null : codec.capabilities.getVideoCapabilities();
                             if (video != null && (video.isSizeSupported(width, height) || video.isSizeSupported(height, width))) { supported = true; break; }
                         } catch (IllegalArgumentException ignored) { }
                     }
@@ -65,7 +71,6 @@ final class CustomPlaybackPolicy {
                 result.put(mime, sizes);
             }
         } catch (Exception ignored) { }
-        cachedCapabilities = result.toString();
-        return cachedCapabilities;
+        String value = result.toString(); cachedCapabilities.put(softwareOnly, value); return value;
     }
 }

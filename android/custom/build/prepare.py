@@ -95,8 +95,8 @@ def transforms(root):
         raise ValueError('Upstream app closure ending changed')
     position = app.rfind(closing)
     app = app[:position] + '\n' + runtime + app[position:]
-    index = replace_once((root / INDEX).read_text(), '</head>', '  <link rel="stylesheet" href="/custom/custom-tv.css">\n  <link rel="stylesheet" href="/custom/custom-shell.css">\n  <link rel="stylesheet" href="/custom/child-ui.css">\n</head>')
-    index = replace_once(index, '  <script src="/app.js"></script>', '  <script src="/custom/child-policy.js"></script>\n  <script src="/custom/season-order.js"></script>\n  <script src="/app.js"></script>\n  <script src="/custom/custom-tv.js"></script>\n  <script src="/custom/custom-shell.js"></script>\n  <script src="/custom/child-ui.js"></script>\n  <script src="/custom/custom-navigation.js"></script>\n  <script>window.HongguoCustomUI.init(); window.HongguoCustomShell.init(); window.HongguoChildUI.init(); window.HongguoCustomRuntime.childChanged();</script>')
+    index = replace_once((root / INDEX).read_text(), '</head>', '  <link rel="stylesheet" href="/custom/custom-tv.css">\n  <link rel="stylesheet" href="/custom/custom-playback.css">\n  <link rel="stylesheet" href="/custom/custom-shell.css">\n  <link rel="stylesheet" href="/custom/child-ui.css">\n</head>')
+    index = replace_once(index, '  <script src="/app.js"></script>', '  <script src="/custom/child-policy.js"></script>\n  <script src="/custom/season-order.js"></script>\n  <script src="/app.js"></script>\n  <script src="/custom/custom-tv.js"></script>\n  <script src="/custom/custom-playback.js"></script>\n  <script src="/custom/custom-shell.js"></script>\n  <script src="/custom/child-ui.js"></script>\n  <script src="/custom/custom-navigation.js"></script>\n  <script>window.HongguoCustomUI.init(); window.HongguoCustomShell.init(); window.HongguoCustomPlayback.init(); window.HongguoChildUI.init(); window.HongguoCustomRuntime.childChanged();</script>')
     java = (root / JAVA).read_text()
     anchors = [
         ('    private volatile boolean destroyed;', '    private CustomTvHost customTvHost;\n    private volatile boolean destroyed;'),
@@ -148,7 +148,7 @@ def prepare(root, output):
     output = validate_output(root, output)
     changes = transforms(root)  # Validate every anchor/input before touching output.
     custom = root / 'android/custom'
-    required = ['tv-ui/custom-tv.js', 'tv-ui/custom-tv.css', 'tv-ui/custom-shell.js', 'tv-ui/custom-shell.css', 'phone-ui/index.html', 'phone-ui/phone.js', 'phone-ui/phone.css', 'remote/CustomTvHost.java', 'remote/CustomChildStore.java', 'tv-ui/child-policy.js', 'tv-ui/child-ui.js', 'tv-ui/child-ui.css', 'tv-ui/custom-navigation.js', 'tv-ui/season-order.js', 'phone-ui/phone-child.js', 'phone-ui/phone-update.js', 'remote/CustomLocalUpdate.java', 'remote/CustomPlaybackPolicy.java', 'build/playback_hooks.py']
+    required = ['tv-ui/custom-tv.js', 'tv-ui/custom-tv.css', 'tv-ui/custom-shell.js', 'tv-ui/custom-shell.css', 'phone-ui/index.html', 'phone-ui/phone.js', 'phone-ui/phone.css', 'remote/CustomTvHost.java', 'remote/CustomChildStore.java', 'tv-ui/child-policy.js', 'tv-ui/child-ui.js', 'tv-ui/child-ui.css', 'tv-ui/custom-navigation.js', 'tv-ui/season-order.js', 'phone-ui/phone-child.js', 'phone-ui/phone-update.js', 'remote/CustomLocalUpdate.java', 'remote/CustomPlaybackPolicy.java', 'remote/CustomPlaybackRenderers.java', 'tv-ui/custom-playback.js', 'tv-ui/custom-playback.css', 'build/playback_hooks.py']
     for name in required:
         if not (custom / name).is_file():
             raise ValueError('Missing custom input: ' + name)
