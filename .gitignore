@@ -36,3 +36,4 @@ desktop/wasm-runtime/decoder.wasm
 desktop/wasm-runtime/FFmpeg-LICENSE.txt
 desktop/wasm-runtime/NOTICE.txt
 desktop/wasm-runtime/lgpl-relink.tar.gz
+.omx/

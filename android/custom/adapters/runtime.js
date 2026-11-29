@@ -1,0 +1,321 @@
+/* Android custom build only: inserted inside the existing app closure.
+ * Owns no network, login, cache, retry or playback implementation.
+ */
+  window.HongguoCustomRuntime = (function () {
+    'use strict';
+    var pages = ['recommend', 'search', 'rank', 'new', 'history', 'favorites', 'follows', 'account', 'settings'];
+    var keys = { up: 19, down: 20, left: 21, right: 22, ok: 23 };
+    var selection = 'browse';
+    var offset = 0;
+    var remoteFavoriteBusy = false;
+    function fail(message) { throw new Error(message); }
+    function finite(value) { return typeof value === 'number' && isFinite(value); }
+    function text(value, limit) { return String(value || '').slice(0, limit || 200); }
+    function currentItem() { return activePlayback && activePlayback.item || feedItems[feedIndex] || featuredItem || {}; }
+    function pager() {
+      if (selection === 'parentSearch') return searchPager;
+      if (pageMode() === 'search') return searchPager;
+      if (pageMode() === 'rank') return rankPager;
+      if (pageMode() === 'new' && newMode !== 'calendar') return newPager;
+      if (pageMode() === 'follows' && followView === 'follow') return followPager;
+      if (pageMode() === 'follows' && followView === 'reservations' && reservationMode === 'online') return reservationPager;
+      return null;
+    }
+    function viewToken() { var p = pager(); return [accountEpoch, selection, pageMode(), p ? p.generation : 0, offset].join(':'); }
+    function rows() {
+      if (selection === 'parentSearch') return searchItems;
+      if (selection === 'allowed') return childState().items;
+      if (selection === 'favorites' || selection === 'history') {
+        return visibleLibraryEntries(selection, 'all').map(function (entry) { return entry.drama; });
+      }
+      if (pageMode() === 'search') return searchItems;
+      if (pageMode() === 'rank') return rankItems;
+      if (pageMode() === 'new' || pageMode() === 'follows') return pager() ? pager().items : [];
+      if (isLibraryPage()) return visibleLibraryEntries(pageMode(), 'all').map(function (entry) { return entry.drama; });
+      return pageMode() === 'recommend' || pageMode() === 'player' ? feedItems : [];
+    }
+    function card(item) {
+      var entry = libraryEntry(item.series_id);
+      return { id: text(item.series_id, 40), title: text(item.title),
+        // Covers stay on the TV; remote clients must not become content API clients.
+        episodes: Number(item.episode_count) || 0, favorite: !!(entry && entry.favorite_at) };
+    }
+    function snapshot(command) {
+      var video = document.getElementById('hero-video');
+      var item = currentItem(), p = pager(), data = accountData || {};
+      var qr = accountQR ? accountQR.snapshot() : {};
+      var child = childState(), parent = parentAuthorized(command);
+      var list = (child.enabled && !parent ? child.items : rows()).filter(function (row) { return row && row.series_id; });
+      offset = Math.min(offset, Math.max(0, Math.floor((list.length - 1) / 20) * 20));
+      var result = {
+        child: child, parent: parent, version: 1, scope: accountEpoch, page: pageMode(), selection: selection === 'parentSearch' ? 'browse' : selection, view: viewToken(),
+        browse: pageMode() === 'search' && searchKind === 'browse',
+        filters: pageMode() === 'search' && searchKind === 'browse' ? filterRows.slice(0, 12).map(function (row) {
+          return { type: text(row.type, 100), label: text(row.label, 100), value: searchFilters[row.type] || '',
+            options: [{ id: '', label: '全部' }].concat(row.options || []).slice(0, 100).map(function (option) { return { id: text(option.id, 128), label: text(option.label, 100) }; }) };
+        }) : [],
+        seriesId: text(item.series_id, 40), title: text(item.title),
+        episode: Number(activePlayback && activePlayback.episode) || 0,
+        episodes: Number(item.episode_count) || 0,
+        playing: !!(isPlaybackPage() && video && !video.paused),
+        active: !!(isPlaybackPage() && activePlayback),
+        canOpenMenu: !!(playbackCommandMenuAvailable() && !detailModalOpen && !playerOptionsOpen && !confirmOpen &&
+          !discussionOpen && !supportModalOpen && !rankFilterOpen && !detailCastOpen && !scanModalOpen() &&
+          !actorWorksOpen && !(endRecommendations && endRecommendations.isOpen())),
+        position: video && finite(video.currentTime) ? video.currentTime : 0,
+        duration: video && finite(video.duration) ? video.duration : 0,
+        speed: video && finite(video.playbackRate) ? video.playbackRate : 1,
+        quality: text(playbackQuality, 20), qualityMode: typeof playbackPreferences !== 'undefined' ? text(playbackPreferences.quality, 20) : '',
+        speeds: playbackSpeeds.slice(), qualities: [''].concat(playbackQualities || []),
+        items: list.slice(offset, offset + 20).map(card), offset: offset, total: list.length,
+        more: offset + 20 < list.length || (selection === 'browse' || selection === 'parentSearch') && !!(p && p.hasMore()),
+        busy: (selection === 'browse' || selection === 'parentSearch') && !!(p && p.busy),
+        error: (selection === 'browse' || selection === 'parentSearch') ? text(p && p.error, 500) : text(libraryError, 500),
+        account: { loggedIn: !!data.logged_in, name: text(data.profile && data.profile.name),
+          phase: text(data.phase, 30), busy: !!accountBusy,
+          message: text(accountNotice || data.error, 500), qrAvailable: !!data.qr_login_available,
+          qrImage: pageMode() === 'account' && /^data:image\/png;base64,/.test(qr.image || '') ? qr.image : '',
+          qrState: text(qr.state, 30), retryAfter: Math.max(0, Math.ceil((accountCountdownUntil - Date.now()) / 1000)) },
+        caps: { playback: !!activePlayback, search: true, library: true, login: true,
+          coverProxy: false, producer: false, childMode: true, upload: true }
+      };
+      if (child.enabled && !parent) { result.selection = 'allowed'; result.account = { loggedIn: false }; result.filters = []; result.browse = false; result.error = ''; result.more = offset + 20 < list.length; }
+      return result;
+    }
+    function navigate(page) {
+      if (pages.indexOf(page) < 0) fail('不支持的页面');
+      var target = document.querySelector('.side-item[data-page="' + page + '"]');
+      if (!target) fail('页面入口与当前版本不兼容');
+      if (pageMode() !== page) activatePage(target);
+      selection = 'browse'; offset = 0;
+    }
+    function requirePlayer(command) {
+      if (!activePlayback || !isPlaybackPage()) fail('请先在电视播放');
+      if (String(command.seriesId || '') !== String(currentItem().series_id || '')) fail('播放作品已变化，请刷新');
+    }
+    function findItem(id) {
+      var visible = rows().slice(offset, offset + 20);
+      for (var i = 0; i < visible.length; i++) if (String(visible[i].series_id) === String(id)) return visible[i];
+      fail('列表已变化，请刷新后重新选择');
+    }
+    function chooseOption(kind, value) {
+      var values = kind === 'speed' ? playbackSpeeds : [''].concat(playbackQualities || []);
+      var index = values.indexOf(value);
+      if (index < 0) fail('当前播放器不支持该选项');
+      if (detailModalOpen || confirmOpen || discussionOpen) fail('请先关闭电视弹窗');
+      openPlayerOptions(kind);
+      var buttons = document.querySelectorAll('#player-options-list .player-option');
+      if (!playerOptionsOpen || !buttons[index]) fail('播放选项尚未准备完成');
+      buttons[index].click();
+    }
+    function dispatch(command) {
+      try {
+        if (!command || typeof command !== 'object' || Array.isArray(command)) fail('命令格式错误');
+        var action = command.action;
+        if (action === 'childAdd') {
+          if (!parentAuthorized(command)) fail('请先验证家长身份');
+          var desired = command.item && command.item.series_id;
+          var matching = rows().filter(function(item) { return String(item.series_id) === String(desired); })[0];
+          if (!matching) fail('列表已变化，请重新搜索后添加');
+          return JSON.parse(window.HongguoCustomHost.childCommand(JSON.stringify({ action: 'childAdd', token: command.token, item: matching })));
+        }
+        if (action === 'status') return { ok: true, data: snapshot(command) };
+        if (childState().enabled && !parentAuthorized(command) && ['search','browse','filter','navigate','account','loginQr','sendCode','login','cancelLogin','favorite'].indexOf(action) >= 0) fail('请先验证家长身份');
+        if (applicationInBackground || document.hidden) fail('电视应用不在前台');
+        if (!finite(command.scope) || command.scope !== accountEpoch) fail('账户状态已变化，请刷新');
+        if (childState().enabled && ['navigate','browse','filter','account','loginQr','sendCode','login','cancelLogin'].indexOf(action) >= 0) fail('儿童模式下请使用家长关键词搜索，电视保持儿童界面');
+        if (action === 'navigate') navigate(command.page);
+        else if (action === 'key') {
+          if (Object.prototype.hasOwnProperty.call(keys, command.value)) remoteKey(keys[command.value], false);
+          else if (command.value === 'back') handleBack();
+          else if (command.value === 'menu') togglePlaybackCommandMenu();
+          else fail('不支持的按键');
+        } else if (action === 'search') {
+          var query = window.HongguoSearchHistory.normalize(command.query);
+          if (!query) fail('请输入不超过100字的关键词');
+          // Page entry already submits an unloaded keyword search. Supply its
+          // UI query first, then avoid a second reset/request from this command.
+          if (childState().enabled && parentAuthorized(command)) {
+            selection = 'parentSearch'; offset = 0; activeSearchQuery = query; searchKind = 'keyword';
+            searchPager.reset({ q: query });
+            return { ok: true, data: snapshot(command) };
+          }
+          var entrySubmits = pageMode() !== 'search' && !searchPager.loaded;
+          searchInput.value = query; searchKind = 'keyword'; activeSearchQuery = query;
+          navigate('search');
+          if (!entrySubmits) submitSearch();
+        } else if (action === 'browse') {
+          var entryBrowses = pageMode() !== 'search' && !searchPager.loaded;
+          searchKind = 'browse'; searchInput.value = '';
+          navigate('search');
+          if (!entryBrowses) beginBrowse();
+        } else if (action === 'filter') {
+          if (command.view !== viewToken() || pageMode() !== 'search' || searchKind !== 'browse') fail('筛选条件已变化，请刷新');
+          var filterButtons = document.querySelectorAll('.search-filter'), chosen = null;
+          for (var f = 0; f < filterButtons.length; f++) {
+            if (filterButtons[f].dataset.filterType === command.type && filterButtons[f].dataset.filterValue === command.value) chosen = filterButtons[f];
+          }
+          if (!chosen) fail('筛选条件不可用');
+          selectSearchFilter(chosen);
+        } else if (action === 'list') {
+          if (['favorites', 'history', 'browse', 'allowed'].indexOf(command.kind) < 0) fail('不支持的片单');
+          if (!(command.kind === 'browse' && selection === 'parentSearch')) selection = command.kind; offset = 0;
+        } else if (action === 'more') {
+          if (childState().enabled && !parentAuthorized(command)) selection = 'allowed';
+          if (command.direction === 'previous') offset = Math.max(0, offset - 20);
+          else if (offset + 20 < rows().length) offset += 20;
+          else {
+            var p = (selection === 'browse' || selection === 'parentSearch') && pager();
+            if (!p || !p.hasMore()) fail('已到最后一页');
+            if (!p.busy) p.load(!!p.error);
+          }
+        } else if (action === 'play') {
+          if (command.view !== viewToken()) fail('列表已变化，请刷新后重新选择');
+          var selected = childState().enabled && !parentAuthorized(command) ? childState().items.filter(function (item) { return String(item.series_id) === String(command.id); })[0] : findItem(command.id);
+          if (!selected || !childAllows(selected)) fail('该作品不在允许列表中');
+          startPlayer(selected, document.activeElement, { cardLaunch: true });
+        } else if (['pause', 'resume', 'previous', 'next', 'seek', 'episode', 'speed', 'quality'].indexOf(action) >= 0) {
+          requirePlayer(command);
+          if (action === 'pause' || action === 'resume') {
+            if (!handleMediaCommand(action === 'pause' ? 'pause' : 'play')) fail('播放器尚未准备完成');
+          } else if (action === 'seek') {
+            if (command.value !== -15 && command.value !== 15) fail('不支持的快进步长');
+            if (!seekBy(command.value)) fail('视频尚未准备完成');
+          } else if (action === 'speed' || action === 'quality') chooseOption(action, command.value);
+          else {
+            if (detailModalOpen || playerOptionsOpen || confirmOpen || discussionOpen) fail('请先关闭电视弹窗');
+            if (action === 'episode') {
+              var n = command.value;
+              if (!finite(n) || Math.floor(n) !== n || n < 1 || n > Number(currentItem().episode_count)) fail('集数不在当前剧目范围内');
+              playFeedItem(feedIndex, n, 0);
+            } else if (!switchPlayerEpisode(action === 'previous' ? -1 : 1, true)) fail('当前不能切集');
+          }
+        } else if (action === 'panel') {
+          requirePlayer(command);
+          if (command.value === 'episodes') openDetail(currentItem(), 'episodes', document.getElementById('hero-feed-focus'));
+          else if (command.value === 'details') returnToDetail();
+          else if (command.value === 'speed' || command.value === 'quality') openPlayerOptions(command.value);
+          else if (command.value === 'danmaku') {
+            if (childState().enabled) fail('儿童模式下弹幕始终关闭');
+            var danmakuButton = document.querySelector('.control-button[data-action="danmaku"]');
+            if (!danmakuButton || danmakuButton.disabled) fail('弹幕尚未准备完成');
+            danmakuButton.click();
+          } else if (command.value === 'more') { if (childState().enabled) fail('儿童模式下该菜单不可用'); focusAndroidPlaybackControls(); }
+          else fail('不支持的菜单');
+        } else if (action === 'favorite') {
+          if (command.view !== viewToken()) fail('列表已变化，请刷新后重新选择');
+          if (!libraryLoaded || remoteFavoriteBusy) fail('片单正在更新，请稍候');
+          var favorite = findItem(command.id);
+          if (typeof command.value !== 'boolean') fail('收藏状态错误');
+          remoteFavoriteBusy = true;
+          changeLibrary({ action: 'favorite', drama: basicDrama(favorite), value: command.value }).then(function () { remoteFavoriteBusy = false; }, function () { remoteFavoriteBusy = false; });
+        } else if (action === 'account') navigate('account');
+        else if (['loginQr', 'sendCode', 'login', 'cancelLogin'].indexOf(action) >= 0) {
+          if (accountBusy) fail('账户操作正在进行');
+          if (accountData && accountData.logged_in) fail('已登录，请在电视管理账户');
+          var enteringAccount = pageMode() !== 'account';
+          if (action === 'sendCode' || action === 'login') {
+            if (typeof command.phone !== 'string' || !/^\d{4,20}$/.test(command.phone)) fail('手机号格式错误');
+            if (command.country !== '+86') fail('请在电视上选择其他国家或地区');
+            if (action === 'sendCode' && accountCountdownUntil > Date.now()) fail('请等待验证码发送间隔结束');
+            if (action === 'login' && (typeof command.code !== 'string' || !/^\d{4,8}$/.test(command.code))) fail('验证码格式错误');
+            accountLoginMethod = 'phone';
+            if (accountQR && accountQR.snapshot().active) cancelAccountQR(false);
+          }
+          navigate('account');
+          if (action === 'loginQr') {
+            if (!accountData || !accountData.qr_login_available) fail('当前不支持扫码登录');
+            if (!enteringAccount || !accountQR || !accountQR.snapshot().active) startAccountQR();
+          } else if (action === 'cancelLogin') {
+            if (accountQR && accountQR.snapshot().active) cancelAccountQR(false);
+            else cancelAccountVerification(false);
+          }
+          else {
+            if (typeof command.phone !== 'string' || !/^\d{4,20}$/.test(command.phone)) fail('手机号格式错误');
+            if (command.country !== '+86') fail('请在电视上选择其他国家或地区');
+            if (action === 'sendCode' && accountCountdownUntil > Date.now()) fail('请等待验证码发送间隔结束');
+            if (action === 'login' && (typeof command.code !== 'string' || !/^\d{4,8}$/.test(command.code))) fail('验证码格式错误');
+            setAccountPhoneCountry(command.country, false);
+            document.getElementById('account-phone').value = command.phone;
+            if (!accountPhoneValid(command.phone)) fail('手机号格式错误');
+            if (action === 'sendCode') accountSendCode();
+            else { document.getElementById('account-code').value = command.code; accountLogin(); }
+          }
+        } else fail('不支持的操作');
+        return { ok: true, accepted: true, message: '已发送到电视，请查看状态', data: snapshot(command) };
+      } catch (error) { return { ok: false, error: text(error.message || '操作失败', 300) }; }
+    }
+    function childState() { var state = window.HongguoChildPolicy ? window.HongguoChildPolicy.state() : { configured: false, enabled: false, items: [] }; state.items = (state.items || []).slice().sort(function(a,b) { return String(a.title).localeCompare(String(b.title), 'zh-CN', { numeric: true, sensitivity: 'base' }) || String(a.series_id).localeCompare(String(b.series_id)); }); return state; }
+    function childAllows(item) { return !window.HongguoChildPolicy || window.HongguoChildPolicy.allows(item); }
+    function parentAuthorized(command) {
+      try { return !!(command && command.token && window.HongguoCustomHost && window.HongguoCustomHost.childPermit(command.token, command.action !== 'status')); } catch (ignore) { return false; }
+    }
+    function childChanged() {
+      var child = childState();
+      document.documentElement.classList.toggle('custom-child-enabled', !!child.enabled);
+      if (child.enabled) {
+        danmakuEnabled = false; playbackPreferences.danmaku = false; savePlaybackPreferences(); resetDanmaku(); updateDanmakuButton();
+        if (playbackRequest && !childAllows(playbackRequest) || activePlayback && !childAllows(activePlayback.item) || detailModalOpen && !childAllows(currentDetail || detailRequestItem)) {
+          saveProgress(true); ++feedGeneration; episodePrefetch.cancel(); cancelPlaybackPreparation();
+          if (playbackRequest && playbackRequest.abort) playbackRequest.abort();
+          var video = document.getElementById('hero-video'); video.pause(); video.removeAttribute('src'); video.load();
+          activePlayback = null; playbackRequest = null; if (detailModalOpen) closeDetail(true); resetPlayerUI();
+          shell.dataset.mode = 'recommend';
+        }
+      }
+      notify();
+      if (window.HongguoChildUI) window.HongguoChildUI.render();
+    }
+    var detailExit = false, completingReturn = false;
+    function returnToDetail() {
+      if (completingReturn || !activePlayback || !childAllows(activePlayback.item)) return false;
+      saveProgress(true); document.getElementById('hero-video').pause();
+      detailExit = true; openDetail(activePlayback.item, 'episodes', playerReturnFocus);
+      return true;
+    }
+    function finishDetailReturn() {
+      if (!detailExit || completingReturn) return false;
+      detailExit = false; completingReturn = true;
+      try { closeDetail(true); leavePlayer(); } finally { completingReturn = false; }
+      notify(); return true;
+    }
+    function resumeFromDetail() { detailExit = false; }
+    var listeners = [];
+    function presentation() {
+      var data = accountData || {}, p = pager();
+      return { detail: detailModalOpen, child: childState(), page: pageMode(), player: pageMode() === 'player', featured: featuredItem,
+        feed: feedItems.slice(),
+        history: visibleLibraryEntries('history', 'all').map(function (entry) { return Object.assign({}, entry.drama, { resume: entry.progress || entry }); }).filter(childAllows),
+        favorites: visibleLibraryEntries('favorites', 'all').map(function (entry) { return entry.drama; }),
+        account: { loggedIn: !!data.logged_in, name: text(data.profile && data.profile.name) },
+        busy: !!(p && p.busy), error: text(p && p.error, 500),
+        cinema: shell.classList.contains('is-cinema'),
+        overlay: !!(detailModalOpen || playerOptionsOpen || confirmOpen || discussionOpen ||
+          supportModalOpen || rankFilterOpen || detailCastOpen || scanModalOpen() || actorWorksOpen ||
+          endRecommendations && endRecommendations.isOpen() || document.documentElement.classList.contains('custom-menu-open')) };
+    }
+    function notify() {
+      listeners.slice().forEach(function (listener) {
+        try { listener(presentation()); } catch (error) { console.error('Custom presentation:', error); }
+      });
+    }
+    function subscribe(listener) {
+      listeners.push(listener); listener(presentation());
+      return function () { var index = listeners.indexOf(listener); if (index >= 0) listeners.splice(index, 1); };
+    }
+    function ui(action, arg) {
+      if (action === 'layout') { syncNativePlayerBounds(); return; }
+      if (action === 'navigate') navigate(arg);
+      else if (action === 'browse' || action === 'search') {
+        return dispatch({ action: action === 'browse' ? 'browse' : 'navigate', page: 'search', scope: accountEpoch });
+      } else if (action === 'play') startPlayer(arg, document.activeElement, { cardLaunch: true });
+      else if (action === 'detail') openDetail(arg, 'episodes', document.activeElement);
+      else if (action === 'next' || action === 'previous') switchRecommendation(action === 'next' ? 1 : -1);
+      else if (action === 'cinema') toggleCinema();
+      else if (action === 'focus') goFocus(arg);
+      else if (action === 'theme' && window.HongguoCustomUI) window.HongguoCustomUI.openAppearance();
+      notify();
+    }
+    return { snapshot: snapshot, dispatch: dispatch, presentation: presentation,
+      subscribe: subscribe, notify: notify, cover: setCover, ui: ui, childChanged: childChanged, childState: childState, returnToDetail: returnToDetail, finishDetailReturn: finishDetailReturn, resumeFromDetail: resumeFromDetail };
+  }());

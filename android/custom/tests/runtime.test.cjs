@@ -1,0 +1,228 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const source = fs.readFileSync(path.join(__dirname, '../adapters/runtime.js'), 'utf8');
+
+function harness() {
+  const calls = [];
+  const item = { series_id: 'series-1', title: 'Example', episode_count: 8 };
+  const elements = {
+    'hero-video': { paused: false, currentTime: 30, duration: 120, playbackRate: 1 },
+    'account-phone': { value: '' }, 'account-code': { value: '' },
+  };
+  const state = {
+    window: { HongguoSearchHistory: { normalize: value => typeof value === 'string' ? value.trim().slice(0, 100) : '' } },
+    document: {
+      hidden: false, activeElement: {},
+      getElementById: id => elements[id] || {},
+      querySelector: selector => ({ page: selector.match(/data-page="([^"]+)"/)?.[1] }),
+      querySelectorAll: () => [],
+    },
+    accountEpoch: 3, applicationInBackground: false, mode: 'recommend',
+    activePlayback: { item, episode: 2 }, feedItems: [item], feedIndex: 0, featuredItem: item,
+    searchItems: [item], rankItems: [item], newItems: [item], searchInput: { value: '' },
+    searchPager: { loaded: false, hasMore: () => false }, searchKind: 'browse', activeSearchQuery: '',
+    rankPager: null, libraryError: '', libraryLoaded: true,
+    playbackQuality: '', playbackSpeeds: [1, 1.5, 2], playbackQualities: ['720p'],
+    accountData: { logged_in: false, profile: { name: 'Viewer' } }, accountQR: null,
+    accountBusy: false, accountNotice: '', accountCountdownUntil: 0, accountLoginMethod: '',
+    detailModalOpen: false, playerOptionsOpen: false, confirmOpen: false,
+    discussionOpen: false, supportModalOpen: false, rankFilterOpen: false,
+    detailCastOpen: false, actorWorksOpen: false, endRecommendations: null,
+    pageMode: () => state.mode, isPlaybackPage: () => state.mode === 'recommend',
+    isLibraryPage: () => ['history', 'favorites'].includes(state.mode),
+    visibleLibraryEntries: () => [{ drama: item }], libraryEntry: () => null,
+    playbackCommandMenuAvailable: () => true, scanModalOpen: () => false,
+    accountPhoneValid: phone => /^1\d{10}$/.test(phone), basicDrama: drama => drama,
+  };
+  for (const name of ['setCover', 'remoteKey', 'handleBack', 'togglePlaybackCommandMenu', 'submitSearch',
+    'startPlayer', 'handleMediaCommand', 'seekBy', 'playFeedItem', 'switchPlayerEpisode',
+    'openDetail', 'openPlayerOptions', 'focusAndroidPlaybackControls', 'startAccountQR',
+    'cancelAccountQR', 'cancelAccountVerification', 'setAccountPhoneCountry',
+    'accountSendCode', 'accountLogin']) {
+    state[name] = (...args) => { calls.push([name, ...args]); return true; };
+  }
+  state.activatePage = target => {
+    calls.push(['activatePage', target.page]);
+    state.mode = target.page;
+    // Model the existing page-entry ownership of unloaded keyword searches.
+    if (target.page === 'search' && !state.searchPager.loaded && state.searchKind === 'keyword' && state.activeSearchQuery) {
+      state.submitSearch();
+    }
+  };
+  state.changeLibrary = (...args) => { calls.push(['changeLibrary', ...args]); return Promise.resolve(); };
+  state.fetch = () => { throw new Error('Unexpected network access'); };
+  state.setTimeout = () => { throw new Error('Unexpected retry timer'); };
+  state.setInterval = state.setTimeout;
+  vm.runInNewContext(source, state, { filename: 'runtime.js' });
+  return { state, calls, elements, runtime: state.window.HongguoCustomRuntime,
+    send: command => state.window.HongguoCustomRuntime.dispatch({ scope: 3, seriesId: 'series-1', ...command }) };
+}
+
+test('status works without scope and invokes no upstream actions', () => {
+  const h = harness();
+  h.state.applicationInBackground = true;
+  const result = h.runtime.dispatch({ action: 'status' });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.scope, 3);
+  assert.equal(result.data.seriesId, 'series-1');
+  assert.deepEqual(h.calls, []);
+});
+
+test('stale or absent account scope rejects every mutation before side effects', () => {
+  const actions = ['navigate', 'key', 'search', 'list', 'more', 'play', 'pause', 'resume',
+    'previous', 'next', 'seek', 'episode', 'speed', 'quality', 'panel', 'favorite',
+    'account', 'loginQr', 'sendCode', 'login', 'cancelLogin'];
+  for (const action of actions) for (const scope of [2, undefined, '3', NaN]) {
+    const h = harness();
+    const before = JSON.stringify(h.runtime.snapshot());
+    assert.equal(h.send({ action, scope }).ok, false, `${action}: ${scope}`);
+    assert.deepEqual(h.calls, []);
+    assert.equal(JSON.stringify(h.runtime.snapshot()), before);
+  }
+});
+
+test('stale series rejects all player mutations before invoking upstream', () => {
+  for (const action of ['pause', 'resume', 'previous', 'next', 'seek', 'episode', 'speed', 'quality', 'panel']) {
+    const h = harness();
+    assert.equal(h.send({ action, seriesId: 'old-series', value: 15 }).ok, false, action);
+    assert.deepEqual(h.calls, []);
+  }
+});
+
+test('malformed commands, unknown actions and unsupported keys are rejected', () => {
+  const h = harness();
+  for (const command of [null, [], 'status', {}, { action: 'unknown', scope: 3 }]) {
+    assert.equal(h.runtime.dispatch(command).ok, false);
+  }
+  for (const value of ['invalid', 'toString', 'constructor', '__proto__']) {
+    assert.equal(h.send({ action: 'key', value }).ok, false, value);
+  }
+  assert.deepEqual(h.calls, []);
+});
+
+test('search, seek and episode dispatch the existing implementation exactly once', () => {
+  const h = harness();
+  assert.equal(h.send({ action: 'seek', value: 15 }).ok, true);
+  assert.deepEqual(h.calls.splice(0), [['seekBy', 15]]);
+  assert.equal(h.send({ action: 'episode', value: 4 }).ok, true);
+  assert.deepEqual(h.calls.splice(0), [['playFeedItem', 0, 4, 0]]);
+  assert.equal(h.send({ action: 'search', query: ' Example ' }).ok, true);
+  assert.equal(h.state.searchInput.value, 'Example');
+  assert.deepEqual(h.calls, [['activatePage', 'search'], ['submitSearch']]);
+});
+
+test('phone login and code requests use the original account actions once', () => {
+  for (const [action, method] of [['sendCode', 'accountSendCode'], ['login', 'accountLogin']]) {
+    const h = harness();
+    assert.equal(h.send({ action, phone: '13800138000', country: '+86', code: '123456' }).ok, true);
+    assert.deepEqual(h.calls, [['activatePage', 'account'], ['setAccountPhoneCountry', '+86', false], [method]]);
+    assert.equal(h.elements['account-phone'].value, '13800138000');
+    if (action === 'login') assert.equal(h.elements['account-code'].value, '123456');
+  }
+});
+
+test('search submits once with the new query on every page-entry path', () => {
+  for (const mode of ['recommend', 'search']) for (const loaded of [false, true]) {
+    const h = harness();
+    h.state.mode = mode;
+    h.state.searchPager.loaded = loaded;
+    h.state.searchKind = 'keyword';
+    h.state.activeSearchQuery = 'Old query';
+    h.state.searchInput.value = 'Old query';
+    h.state.submitSearch = () => h.calls.push(['submitSearch', h.state.searchInput.value, h.state.activeSearchQuery]);
+    assert.equal(h.send({ action: 'search', query: 'New query' }).ok, true);
+    assert.deepEqual(h.calls.filter(call => call[0] === 'submitSearch'), [['submitSearch', 'New query', 'New query']]);
+    assert.equal(h.calls.filter(call => call[0] === 'activatePage').length, mode === 'search' ? 0 : 1);
+  }
+});
+
+test('snapshot allowlist excludes account secrets and content URLs', () => {
+  const h = harness();
+  Object.assign(h.state.accountData, { phone: 'secret-phone', token: 'secret-token', cookie: 'secret-cookie', code: 'secret-code' });
+  h.state.accountData.profile.token = 'secret-profile-token';
+  h.state.feedItems[0].cover = 'https://secret-cover.example';
+  h.state.feedItems[0].play_url = 'https://secret-play.example';
+  h.state.accountQR = { snapshot: () => ({ image: 'https://secret-qr.example', token: 'secret-qr-token' }) };
+  const result = h.runtime.dispatch({ action: 'status' });
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(JSON.stringify(result), /secret-/);
+  assert.deepEqual(h.calls, []);
+});
+
+test('upstream failures are returned without automatic retries', async () => {
+  const h = harness();
+  h.state.seekBy = value => { h.calls.push(['seekBy', value]); throw new Error('upstream failed'); };
+  const result = h.send({ action: 'seek', value: 15 });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'upstream failed');
+  await Promise.resolve();
+  assert.deepEqual(h.calls, [['seekBy', 15]]);
+});
+
+test('selection rejects a removed item rather than launching another drama', () => {
+  const h = harness();
+  const old = h.runtime.snapshot();
+  h.state.feedItems = [{ series_id: 'replacement', title: 'Replacement' }];
+  assert.equal(h.send({ action: 'play', id: old.items[0].id, view: old.view }).ok, false);
+  assert.deepEqual(h.calls, []);
+});
+
+test('list actions reject a stale view even when the same drama remains visible', () => {
+  for (const action of ['play', 'favorite']) {
+    const h = harness();
+    const old = h.runtime.snapshot();
+    h.send({ action: 'list', kind: 'favorites' });
+    const current = h.runtime.snapshot();
+    assert.notEqual(current.view, old.view);
+    assert.equal(h.send({ action, id: old.items[0].id, value: true, view: old.view }).ok, false);
+    assert.deepEqual(h.calls, []);
+  }
+});
+
+test('list actions accept the current view and invoke upstream once', () => {
+  for (const action of ['play', 'favorite']) {
+    const h = harness();
+    const current = h.runtime.snapshot();
+    assert.equal(h.send({ action, id: current.items[0].id, value: true, view: current.view }).ok, true);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0][0], action === 'play' ? 'startPlayer' : 'changeLibrary');
+  }
+});
+
+test('child mode rejects unapproved playback and phone account/search entry', () => {
+  const h = harness();
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
+  for (const action of ['search', 'account', 'login', 'browse', 'navigate']) {
+    assert.equal(h.send({ action, query: 'example', page: 'rank' }).ok, false);
+  }
+  const status = h.runtime.snapshot();
+  assert.deepEqual(Array.from(status.items), []);
+  assert.equal(status.account.loggedIn, false);
+  assert.equal(h.send({ action: 'play', id: 'series-1', view: status.view }).ok, false);
+  assert.equal(h.calls.length, 0);
+});
+
+test('parent search reuses original pager without changing TV page or playback', () => {
+  const h = harness();
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
+  h.state.window.HongguoCustomHost = { childPermit: token => token === 'parent' };
+  h.state.searchPager.reset = args => h.calls.push(['reset', args.q]);
+  const result = h.send({ action: 'search', token: 'parent', query: 'example' });
+  assert.equal(result.ok, true);
+  assert.equal(h.state.mode, 'recommend');
+  assert.deepEqual(h.calls, [['reset', 'example']]);
+});
+
+test('expired parent authorization immediately removes unrestricted results', () => {
+  const h = harness();
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
+  h.state.window.HongguoCustomHost = { childPermit: () => false };
+  const response = h.send({ action: 'status', token: 'expired' });
+  assert.equal(response.data.parent, false);
+  assert.equal(response.data.items.length, 0);
+  assert.equal(response.data.selection, 'allowed');
+});
