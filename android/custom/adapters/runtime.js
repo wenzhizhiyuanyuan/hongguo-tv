@@ -304,7 +304,10 @@
       return function () { var index = listeners.indexOf(listener); if (index >= 0) listeners.splice(index, 1); };
     }
     function ui(action, arg) {
-      if (action === 'layout') { syncNativePlayerBounds(); return; }
+      if (action === 'layout') {
+        if (document.documentElement.getAttribute('data-custom-screen') === 'home') document.getElementById('hero-video').pause();
+        syncNativePlayerBounds(); return;
+      }
       if (action === 'navigate') navigate(arg);
       else if (action === 'browse' || action === 'search') {
         return dispatch({ action: action === 'browse' ? 'browse' : 'navigate', page: 'search', scope: accountEpoch });

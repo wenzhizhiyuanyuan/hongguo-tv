@@ -3,7 +3,9 @@ html.custom-shell-enabled .sidebar > .brand,
 html.custom-shell-enabled .sidebar > .side-nav,
 html.custom-shell-enabled .sidebar > .sidebar-bottom,
 html.custom-shell-enabled .sidebar > .watching-return-wrap { display: none !important; }
-html.custom-shell-enabled .app-shell .sidebar { flex: 0 0 144px; padding: 0 12px; overflow: hidden; }
+/* Keep the rail in its own compositing layer above native video. Without it,
+   Android WebView can leave lower sidebar tiles black after feed playback. */
+html.custom-shell-enabled .app-shell .sidebar { flex: 0 0 144px; padding: 0 12px; overflow: hidden; -webkit-transform: translateZ(0); transform: translateZ(0); }
 html.custom-shell-enabled .app-shell .main-surface { width: calc(100% - 144px); }
 html.custom-shell-enabled .custom-shell-rail { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px 0 16px; }
 .custom-shell-brand { display: flex; flex-direction: column; align-items: center; margin-bottom: 26px; }
@@ -53,17 +55,7 @@ html.custom-shell-enabled[data-custom-screen="home"] .top-bar,
 html.custom-shell-enabled[data-custom-screen="feed"] .top-bar,
 html.custom-shell-enabled[data-custom-screen="mine"] .top-bar,
 html.custom-shell-enabled[data-custom-screen="mine"] .page-workspace { visibility: hidden; pointer-events: none; }
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero { position: absolute; top: 100px; right: 42px; left: auto; bottom: auto; width: 42%; height: 290px; min-height: 0; flex: none; margin: 0; z-index: 9; border-radius: 12px; overflow: hidden; }
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-media { width: 100%; height: 100%; }
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-top-copy,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-top-right,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-title,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-episode,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-summary,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .right-actions,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .bottom-controls,
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .catalog-ribbon { display: none !important; }
-html.custom-shell-enabled[data-custom-screen="home"] .app-shell:not(.is-cinema) #hero .hero-feed-focus { pointer-events: none; }
+html.custom-shell-enabled[data-custom-screen="home"] #hero { display: none !important; }
 html.custom-shell-enabled[data-custom-screen="feed"] .app-shell:not(.is-cinema) #hero { margin-top: 20px; }
 html.custom-shell-enabled[data-custom-screen="player"] .custom-shell-content,
 html.custom-shell-enabled .app-shell.is-cinema .custom-shell-content { display: none; }
@@ -75,6 +67,7 @@ html.custom-shell-enabled:not([data-custom-screen="home"]):not([data-custom-scre
  .custom-shell-card { flex-basis: 112px; width: 112px; }.custom-shell-poster { width: 102px; height: 143px; }
 }
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-header,
+html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-home,
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-shelf,
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-mine { background: #111317; color: #f3f4f6; }
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-rail,
@@ -104,6 +97,7 @@ html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-theme:focus,
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-mine-tile:focus,
 html.custom-shell-enabled[data-custom-theme="dark"] .custom-shell-text-action:focus { outline: none; box-shadow: 0 0 0 3px #f3f4f6; }
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-header,
+html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-home,
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-shelf,
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-mine { background: #f3f5f8; color: #172033; }
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-rail,
@@ -133,6 +127,7 @@ html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-theme:focus,
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-mine-tile:focus,
 html.custom-shell-enabled[data-custom-theme="light"] .custom-shell-text-action:focus { outline: none; box-shadow: 0 0 0 3px #172033; }
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-header,
+html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-home,
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-shelf,
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-mine { background: #f4efe5; color: #332a20; }
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-rail,
@@ -162,6 +157,7 @@ html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-theme:focus,
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-mine-tile:focus,
 html.custom-shell-enabled[data-custom-theme="sand"] .custom-shell-text-action:focus { outline: none; box-shadow: 0 0 0 3px #332a20; }
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-header,
+html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-home,
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-shelf,
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-mine { background: #101e1a; color: #eff8f1; }
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-rail,
@@ -191,6 +187,7 @@ html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-theme:focus,
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-mine-tile:focus,
 html.custom-shell-enabled[data-custom-theme="forest"] .custom-shell-text-action:focus { outline: none; box-shadow: 0 0 0 3px #eff8f1; }
 html.custom-shell-enabled[data-custom-theme="ocean"] .custom-shell-header,
+html.custom-shell-enabled[data-custom-theme="ocean"] .custom-shell-home,
 html.custom-shell-enabled[data-custom-theme="ocean"] .custom-shell-shelf,
 html.custom-shell-enabled[data-custom-theme="ocean"] .custom-shell-mine { background: #101b2d; color: #f0f6ff; }
 html.custom-shell-enabled[data-custom-theme="ocean"] .custom-shell-rail,

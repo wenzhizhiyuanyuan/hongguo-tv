@@ -71,7 +71,7 @@ def transforms(root):
         ('  function openDetail(item, initialTab, returnFocus) {', '    if (!window.HongguoChildPolicy.allows(item)) { showNotice("请家长加入允许列表"); return; }'),
         ('  function playFeedItem(index, forcedEpisode, forcedPosition, continuation, resumeCheckpoint, recovery, orientationContext) {', '    if (window.HongguoChildPolicy.state().enabled && !window.HongguoChildPolicy.allows(feedItems[index])) { showNotice("当前作品不在允许列表中"); return; }'),
         ('  function canContinuePlayback(playback) {', '    if (!window.HongguoChildPolicy.allows(playback && playback.item)) return false;'),
-        ('  function playMedia(video) {', '    if (!window.HongguoChildPolicy.allows(activePlayback && activePlayback.item)) { video.pause(); return Promise.resolve(); }'),
+        ('  function playMedia(video) {', '    if (document.documentElement.getAttribute("data-custom-screen") === "home") { video.pause(); return Promise.resolve(); }\n    if (!window.HongguoChildPolicy.allows(activePlayback && activePlayback.item)) { video.pause(); return Promise.resolve(); }'),
         ('  function finishPlaybackPreparation(playback) {', '    if (!window.HongguoChildPolicy.allows(playback && playback.item)) { if (window.HongguoCustomRuntime) window.HongguoCustomRuntime.childChanged(); return; }'),
         ('  function renderFeed(items) {', '    if (window.HongguoChildPolicy.state().enabled) { feedItems = window.HongguoChildPolicy.filter(items); if (window.HongguoCustomRuntime) window.HongguoCustomRuntime.notify(); return; }'),
         ('  function toggleDanmaku() {', '    if (window.HongguoChildPolicy.state().enabled) return;'),

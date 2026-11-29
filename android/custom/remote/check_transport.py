@@ -27,7 +27,7 @@ STUBS = {
     'android/webkit/JavascriptInterface.java': '''package android.webkit; public @interface JavascriptInterface {}''',
     'android/webkit/ValueCallback.java': '''package android.webkit; public interface ValueCallback<T>{void onReceiveValue(T value);}''',
     'android/webkit/WebView.java': '''package android.webkit; public class WebView {public int calls; public String result="{\\\"ok\\\":true,\\\"data\\\":{\\\"page\\\":\\\"home\\\"}}"; public void addJavascriptInterface(Object o,String n){} public void removeJavascriptInterface(String n){} public void evaluateJavascript(String s,ValueCallback<String> callback){calls++;if(callback!=null)callback.onReceiveValue(org.json.JSONObject.quote(result));}}''',
-    'android/widget/Button.java': 'package android.widget; public class Button {public boolean requestFocus(){return true;}}',
+    'android/widget/Button.java': 'package android.widget; public class Button {public boolean requestFocus(){return true;} public void setFocusableInTouchMode(boolean b){} public boolean post(Runnable r){r.run();return true;}}',
     'rocks/aston/hongguotv/CustomChildStore.java': '''package rocks.aston.hongguotv; public class CustomChildStore {
         public CustomChildStore(android.app.Activity activity){}
         public org.json.JSONObject status(){return new org.json.JSONObject().put("configured",false).put("enabled",false);}

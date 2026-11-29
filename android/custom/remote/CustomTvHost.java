@@ -107,7 +107,10 @@ public final class CustomTvHost {
                 .setPositiveButton("继续看电视", (d, which) -> {})
                 .setNegativeButton("断开连接", (d, which) -> revoke()).create();
             dialog.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+            android.widget.Button continueButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            continueButton.setFocusableInTouchMode(true);
+            continueButton.requestFocus();
+            continueButton.post(() -> continueButton.requestFocus());
         });
     }
 

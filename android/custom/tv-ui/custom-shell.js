@@ -4,9 +4,9 @@
  */
 (function () {
   'use strict';
-  var runtime, root, rail, header, title, subtitle, home, mine, spotlight, infoTitle, infoMeta, infoIntro, status;
+  var runtime, root, rail, header, title, subtitle, home, mine, status;
   var pendingInitialFocus = true, returnScreen = 'home', lastLayout = '', screen = 'home', current = null, initialized = false, lastContent = null, lastPage = null;
-  var nav = [], shelves = {}, metrics = {}, featured = null;
+  var nav = [], shelves = {}, metrics = {};
   var destinations = [['home','⌂','首页'],['feed','▷','随心看'],['browse','▦','找剧'],['search','⌕','搜索'],['rank','≋','排行榜'],['mine','♡','我的'],['pair','▣','扫码'],['settings','⚙','设置']];
   function element(tag, cls, text) { var n = document.createElement(tag); n.className = cls || ''; if (text !== undefined) n.textContent = text; return n; }
   function text(n, value) { value = value === null || value === undefined ? '' : String(value); if (n.textContent !== value) n.textContent = value; }
@@ -26,22 +26,20 @@
       var r = node.getBoundingClientRect(), bounds = home.getBoundingClientRect();
       if (r.bottom > bounds.bottom) home.scrollTop += r.bottom - bounds.bottom + 18;
       else if (r.top < bounds.top) home.scrollTop -= bounds.top - r.top + 18;
-      // Keep the real video aligned with the independently scrolling spotlight.
-      alignHero();
+
     }
   }
   function alignHero() {
     var hero = document.getElementById('hero');
     if (!hero) return;
-    var top = screen === 'home' ? (100 - home.scrollTop) + 'px' : '';
-    var clip = screen === 'home' ? 'rect(' + Math.max(0, home.scrollTop - 10) + 'px, auto, auto, 0px)' : '';
-    hero.style.top = top; hero.style.clip = clip;
-    var layout = screen + ':' + top;
-    if (layout !== lastLayout) { lastLayout = layout; call('layout'); }
+    hero.style.top = ''; hero.style.clip = '';
+    if (screen !== lastLayout) { lastLayout = screen; call('layout'); }
   }
+
   function choose(next) {
     if (next === 'pair') { if (window.HongguoCustomHost && typeof window.HongguoCustomHost.showPairing === 'function') window.HongguoCustomHost.showPairing(); return; }
-    pendingInitialFocus = false; screen = next; lastContent = null;
+    pendingInitialFocus = next === 'home'; screen = next; lastContent = null;
+    if (next === 'home') { home.scrollTop = 0; shelves.history.track.scrollLeft = 0; }
     if (next === 'home' || next === 'feed') call('navigate', 'recommend');
     else if (next === 'mine') call('navigate', 'account');
     else if (next === 'browse') call('browse');
@@ -64,17 +62,6 @@
   }
   function buildHome() {
     home=element('section','custom-shell-home'); home.setAttribute('aria-label','首页内容');
-    spotlight=element('section','custom-shell-spotlight'); var copy=element('div','custom-shell-spotlight-copy');
-    copy.appendChild(element('div','custom-shell-eyebrow','今日精选')); infoTitle=element('h2','','正在准备精彩故事'); infoMeta=element('p','custom-shell-meta'); infoIntro=element('p','custom-shell-intro');
-    copy.appendChild(infoTitle); copy.appendChild(infoMeta); copy.appendChild(infoIntro);
-    var actions=element('div','custom-shell-actions');
-    actions.appendChild(action('▶  开始观看','custom-home-play',function(){play(featured);}));
-    actions.appendChild(action('查看详情','custom-home-detail',function(){if(featured)call('detail',featured);}));
-    copy.appendChild(actions);
-    var changes=element('div','custom-shell-changes');
-    changes.appendChild(action('‹ 上一部','custom-home-previous',function(){call('previous');},'custom-shell-text-action'));
-    changes.appendChild(action('下一部 ›','custom-home-next',function(){call('next');},'custom-shell-text-action')); copy.appendChild(changes);
-    spotlight.appendChild(copy); home.appendChild(spotlight);
     makeShelf('history','继续观看'); makeShelf('feed','为你推荐');
     home.addEventListener('scroll',alignHero); root.appendChild(home);
   }
@@ -127,19 +114,21 @@
       else if(!(screen==='mine'&&state.page==='account') && !((screen==='browse'||screen==='search')&&state.page==='search'))screen=state.page;
     }
     if (state.player) screen = 'player';
-    lastPage=state.page;featured=state.featured || null;
+    lastPage=state.page;
     document.documentElement.setAttribute('data-custom-screen',screen);alignHero();
     var labels={home:['首页','好故事，随时开场'],feed:['随心看','上下切集 · 确定打开播放菜单'],mine:['我的','收藏喜欢的故事，接着上次看到的地方'],browse:['找剧','发现下一部想看的好剧'],search:['搜索','输入片名，找到你的故事'],rank:['排行榜','大家都在看的精彩短剧'],settings:['设置','让电视更合你的习惯']};
     var heading=labels[screen]||[screen==='history'?'观看历史':screen==='favorites'?'我的收藏':screen==='account'?'我的账户':screen==='follows'?'我的追更':'红果短剧',''];text(title,heading[0]);text(subtitle,heading[1]);
     for(var i=0;i<nav.length;i++){var d=nav[i].getAttribute('data-destination'),selected=d===screen||(d==='mine'&&['history','favorites','account','follows'].indexOf(screen)>=0);nav[i].classList.toggle('is-selected',selected);nav[i].setAttribute('aria-current',selected?'page':'false');}
     var message=state.error ? String(state.error) : state.busy?'正在加载…':'';text(status,message);status.style.display=message?'':'none';
-    text(infoTitle,featured && featured.title || (state.busy?'正在准备精彩故事':'选一部好剧，开始观看'));
-    var tags=featured && featured.tags; if(Array.isArray(tags))tags=tags.join(' · ');
-    text(infoMeta,featured ? [featured.episode_count?'全 '+featured.episode_count+' 集':'',tags || ''].filter(function(v){return !!v;}).join(' · '):'');
-    text(infoIntro,featured && featured.intro || '');
-    var featureButtons=spotlight.querySelectorAll('button');for(var n=0;n<featureButtons.length;n++)featureButtons[n].disabled=!featured;
     updateShelf('history',state.history);updateShelf('feed',state.feed);
-    if (pendingInitialFocus && screen === 'home' && state.history && state.history.length && (!state.child || !state.child.enabled)) { pendingInitialFocus = false; focus(shelves.history.track.querySelector('button')); }
+    if (pendingInitialFocus && screen === 'home' && state.history && state.history.length && (!state.child || !state.child.enabled)) {
+      // Apply after upstream navigation has restored its own sidebar focus.
+      setTimeout(function () {
+        if (!pendingInitialFocus || screen !== 'home') return;
+        var first = shelves.history.track.querySelector('button');
+        if (first) { pendingInitialFocus = false; focus(first); }
+      }, 0);
+    }
     text(metrics.name,state.account&&state.account.loggedIn ? state.account.name || '我的片单':'我的片单');text(metrics.account,state.account&&state.account.loggedIn?'已登录 · 继续你的精彩故事':'登录后管理账户与片单');
     text(metrics.favoritesCount,(state.favorites||[]).length+' 部作品');text(metrics.historyCount,(state.history||[]).length+' 部作品');text(metrics.accountCount,state.account&&state.account.loggedIn?'已登录':'前往登录');text(metrics.followsCount,'查看更新');
   }
@@ -162,6 +151,6 @@
     }
     if(best)focus(best);else if(direction==='left'||direction==='up')focus(activeSidebar());return true;
   }
-  function beforeBack(){if(!initialized||runtime.presentation().overlay)return false;if(screen==='mine'||screen==='feed'){choose('home');focus(activeSidebar());return true;}if(screen==='home'&&!rail.contains(document.activeElement)){focus(activeSidebar());return true;}return false;}
+  function beforeBack(){if(!initialized||runtime.presentation().overlay)return false;if(screen==='mine'||screen==='feed'){choose('home');return true;}if(screen==='home'&&!rail.contains(document.activeElement)){focus(activeSidebar());return true;}return false;}
   window.HongguoCustomShell={init:init,beforeKey:beforeKey,beforeBack:beforeBack,activeSidebar:activeSidebar,firstContentFocus:firstContentFocus,render:render,enterPlayer:enterPlayer};
 })();
