@@ -113,11 +113,20 @@
     if (cardsKey === key) return;
     cardsKey = key; by('cards').textContent = '';
     (state.items || []).forEach(function (item) {
-      var card = document.createElement('article'); card.className = 'drama';
+      var card = document.createElement('article'); card.className = 'drama'; card.setAttribute('data-drama-id', String(item.id));
+      var cover = document.createElement('div'); cover.className = 'drama-cover';
+      var placeholder = document.createElement('span'); placeholder.className = 'drama-cover-placeholder'; placeholder.textContent = '暂无封面'; cover.appendChild(placeholder);
+      if (typeof item.cover === 'string' && /^https:\/\//i.test(item.cover)) {
+        var image = document.createElement('img'); image.alt = item.title || '剧集封面'; image.referrerPolicy = 'no-referrer'; image.setAttribute('referrerpolicy', 'no-referrer');
+        image.onload = function () { placeholder.hidden = true; };
+        image.onerror = function () { image.hidden = true; placeholder.hidden = false; };
+        image.src = item.cover; cover.appendChild(image);
+      }
+      card.appendChild(cover);
       var title = document.createElement('h3'); title.textContent = item.title; card.appendChild(title);
       var meta = document.createElement('p'); meta.textContent = item.episodes ? '共 ' + item.episodes + ' 集' : '短剧'; card.appendChild(meta);
       var play = document.createElement('button'); play.className = 'primary'; play.textContent = '在电视播放'; play.onclick = function () { send('play', { id: item.id }); }; card.appendChild(play);
-      if (state.child && state.parent && window.HongguoPhoneChild) window.HongguoPhoneChild.card(card, item);
+      if (state.child && window.HongguoPhoneChild) window.HongguoPhoneChild.card(card, item);
       if (state.child && state.child.enabled && !state.parent) { by('cards').appendChild(card); return; }
       var favorite = document.createElement('button'); favorite.textContent = item.favorite ? '取消收藏' : '收藏'; favorite.onclick = function () { send('favorite', { id: item.id, value: !item.favorite }); }; card.appendChild(favorite);
       by('cards').appendChild(card);

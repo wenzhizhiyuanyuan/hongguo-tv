@@ -41,6 +41,7 @@
   function choose(next) {
     if (next === 'pair') { if (window.HongguoCustomHost && typeof window.HongguoCustomHost.showPairing === 'function') window.HongguoCustomHost.showPairing(); return; }
     pendingInitialFocus = next === 'home'; screen = next; lastContent = null;
+    document.documentElement.setAttribute('data-custom-screen',screen);
     if (next === 'home') { home.scrollTop = 0; shelves.history.track.scrollLeft = 0; }
     if (next === 'home' || next === 'feed') call('navigate', 'recommend');
     else if (next === 'mine') call('navigate', 'account');

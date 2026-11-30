@@ -37,7 +37,8 @@
     function card(item) {
       var entry = libraryEntry(item.series_id);
       return { id: text(item.series_id, 40), title: text(item.title),
-        // Covers stay on the TV; remote clients must not become content API clients.
+        // Reuse the existing catalog's image URL only; never export playback URLs or credentials.
+        cover: /^https:\/\/[^/@\s]+(?:[/?#]|$)/.test(item.cover_fallback || item.cover || '') ? text(item.cover_fallback || item.cover, 2048) : '',
         episodes: Number(item.episode_count) || 0, favorite: !!(entry && entry.favorite_at) };
     }
     function playbackStatus() {
@@ -294,6 +295,15 @@
       notify(); return true;
     }
     function resumeFromDetail() { detailExit = false; }
+    var pairingFocus = null;
+    function pairingOpened() {
+      pairingFocus = { node: document.activeElement, page: pageMode(), screen: document.documentElement.getAttribute('data-custom-screen') };
+    }
+    function pairingClosed(restore) {
+      var saved = pairingFocus; pairingFocus = null;
+      if (restore === false || !saved || saved.page !== pageMode() || saved.screen !== document.documentElement.getAttribute('data-custom-screen')) return;
+      if (saved.node && document.documentElement.contains(saved.node) && saved.node.getClientRects().length) goFocus(saved.node);
+    }
     var listeners = [];
     function presentation() {
       var data = accountData || {}, p = pager();
@@ -346,7 +356,9 @@
         } catch (error) { return { ok: false, error: text(error.message || '操作失败', 300) }; }
       }
       if (action === 'layout') {
-        if (document.documentElement.getAttribute('data-custom-screen') === 'home') document.getElementById('hero-video').pause();
+        var customScreen = document.documentElement.getAttribute('data-custom-screen'), media = document.getElementById('hero-video');
+        if (customScreen === 'home') media.pause();
+        else if (customScreen === 'feed' && activePlayback && childAllows(activePlayback.item) && !playbackStatus().failed && media.paused) playMedia(media).catch(function () {});
         syncNativePlayerBounds(); return;
       }
       if (action === 'navigate') navigate(arg);
@@ -361,5 +373,5 @@
       notify();
     }
     return { snapshot: snapshot, dispatch: dispatch, presentation: presentation,
-      subscribe: subscribe, notify: notify, cover: setCover, ui: ui, childChanged: childChanged, childState: childState, returnToDetail: returnToDetail, finishDetailReturn: finishDetailReturn, resumeFromDetail: resumeFromDetail };
+      subscribe: subscribe, notify: notify, cover: setCover, ui: ui, pairingOpened: pairingOpened, pairingClosed: pairingClosed, childChanged: childChanged, childState: childState, returnToDetail: returnToDetail, finishDetailReturn: finishDetailReturn, resumeFromDetail: resumeFromDetail };
   }());

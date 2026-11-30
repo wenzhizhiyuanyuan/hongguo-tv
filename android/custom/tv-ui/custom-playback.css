@@ -48,5 +48,10 @@ html.custom-player-menu-open .custom-reference-hud { bottom:115px;padding-bottom
 html.custom-player-menu-open .custom-reference-hud-root { z-index:101; }
 .custom-player-notice { position:fixed;bottom:7%;left:20%;right:20%;z-index:140;padding:16px 24px;text-align:center;background:#303745;color:#fff;border-radius:10px;font-size:17px; }
 @media(max-height:540px){.custom-player-picker{padding:16px;}.custom-playback-choice{min-height:40px;padding:8px 14px;font-size:16px;}.custom-reference-hud{padding-top:25px;}.custom-reference-hud h2{font-size:20px;}.custom-reference-status{font-size:13px;}html.custom-player-menu-open .custom-reference-hud{bottom:100px;}}
-html.custom-reference-player .sidebar { display:none!important; }
-html.custom-reference-player .main-surface { width:100%!important; }
+html.custom-reference-player:not(.custom-reference-feed) .sidebar { display:none!important; }
+html.custom-reference-player:not(.custom-reference-feed) .main-surface { width:100%!important; }
+
+html.custom-reference-feed .custom-reference-hud-root { left:144px; }
+html.custom-reference-feed .custom-player-menu { padding-left:calc(144px + 4%); }
+html.custom-reference-feed.custom-shell-enabled[data-custom-screen="feed"] .app-shell:not(.is-cinema) #hero { margin-top:0; }
+html.custom-shell-enabled[data-custom-screen="feed"] .right-actions { display:none!important; }

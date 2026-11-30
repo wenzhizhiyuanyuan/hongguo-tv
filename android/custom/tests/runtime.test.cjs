@@ -140,15 +140,16 @@ test('search submits once with the new query on every page-entry path', () => {
   }
 });
 
-test('snapshot allowlist excludes account secrets and content URLs', () => {
+test('snapshot exports catalog posters but excludes account secrets and playback URLs', () => {
   const h = harness();
   Object.assign(h.state.accountData, { phone: 'secret-phone', token: 'secret-token', cookie: 'secret-cookie', code: 'secret-code' });
   h.state.accountData.profile.token = 'secret-profile-token';
-  h.state.feedItems[0].cover = 'https://secret-cover.example';
+  h.state.feedItems[0].cover = 'https://image.example/poster.jpg';
   h.state.feedItems[0].play_url = 'https://secret-play.example';
   h.state.accountQR = { snapshot: () => ({ image: 'https://secret-qr.example', token: 'secret-qr-token' }) };
   const result = h.runtime.dispatch({ action: 'status' });
   assert.equal(result.ok, true);
+  assert.equal(result.data.items[0].cover, 'https://image.example/poster.jpg');
   assert.doesNotMatch(JSON.stringify(result), /secret-/);
   assert.deepEqual(h.calls, []);
 });

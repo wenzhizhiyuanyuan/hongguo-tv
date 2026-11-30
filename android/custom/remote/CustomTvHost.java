@@ -40,6 +40,7 @@ public final class CustomTvHost {
     private volatile boolean foreground, closed;
     private volatile String error = "请在电视上打开手机配对";
     private volatile AlertDialog dialog;
+    private boolean restorePairingFocus;
 
     public CustomTvHost(Activity activity, WebView webView, Host host) {
         this.activity = activity; this.webView = webView; this.host = host; this.child = new CustomChildStore(activity);
@@ -98,19 +99,36 @@ public final class CustomTvHost {
                     error = "";
                 } catch (Exception e) { error = "无法开启局域网遥控，请检查 Wi-Fi 连接"; }
             }
-            if (dialog != null) dialog.dismiss();
+            if (dialog != null && dialog.isShowing()) return;
             Session current = session;
+            webView.evaluateJavascript("window.HongguoCustomRuntime&&window.HongguoCustomRuntime.pairingOpened()", ignored -> {
+            if (closed || !foreground || !host.trusted() || session != current) return;
+            restorePairingFocus = true;
             AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle("手机遥控");
             if (current == null) builder.setMessage(error);
             else builder.setView(pairingView(current.origin + "/" + current.token + "/"));
             dialog = builder
                 .setPositiveButton("继续看电视", (d, which) -> {})
                 .setNegativeButton("断开连接", (d, which) -> revoke()).create();
+            final AlertDialog shown = dialog;
+            shown.setOnDismissListener(d -> {
+                boolean restore = restorePairingFocus;
+                if (dialog == shown) dialog = null;
+                if (closed || !foreground || !host.trusted()) return;
+                webView.requestFocus();
+                // Activity window-focus callbacks can run after dismissal. Restore the
+                // DOM target after that native focus pass without navigating or playing.
+                webView.postDelayed(() -> {
+                    if (!closed && foreground && host.trusted() && dialog == null)
+                        webView.evaluateJavascript("window.HongguoCustomRuntime&&window.HongguoCustomRuntime.pairingClosed(" + restore + ")", null);
+                }, 100);
+            });
             dialog.show();
             android.widget.Button continueButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             continueButton.setFocusableInTouchMode(true);
             continueButton.requestFocus();
             continueButton.post(() -> continueButton.requestFocus());
+            });
         });
     }
 
@@ -360,6 +378,14 @@ public final class CustomTvHost {
         Object data = new JSONTokener((String) value).nextValue();
         if (!(data instanceof JSONObject) || !(((JSONObject) data).opt("ok") instanceof Boolean))
             return failure("电视返回了无效结果");
+        if (((JSONObject) data).optBoolean("ok") &&
+                ("play".equals(command.optString("action")) || "resume".equals(command.optString("action")))) {
+            main.post(() -> {
+                if (session != current || !foreground || dialog == null) return;
+                restorePairingFocus = false;
+                dialog.dismiss();
+            });
+        }
         return data.toString().getBytes("UTF-8");
     }
 

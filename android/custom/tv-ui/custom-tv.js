@@ -8,6 +8,7 @@
   var drawer = null;
   var returnFocus = null;
   var menuState = null;
+  var drawerClosed = null;
   var themeId = 'dark';
   var themeKey = 'hongguo.android.custom.ui.theme.v1';
   var themes = [['dark', '经典黑'], ['light', '纯净白'], ['sand', '暖米色'], ['forest', '森林绿'], ['ocean', '深海蓝']];
@@ -38,7 +39,7 @@
     drawer.parentNode.removeChild(drawer); drawer = null; menuState = null;
     document.documentElement.classList.remove('custom-menu-open');
     if (returnFocus && document.documentElement.contains(returnFocus)) focus(returnFocus);
-    returnFocus = null; return true;
+    returnFocus = null; var callback=drawerClosed;drawerClosed=null;if(callback)callback();return true;
   }
   function openAppearance() {
     if (drawer) return;
@@ -71,12 +72,13 @@
     if (!result || !result.ok) { notify(result && (result.error || result.message) || '操作未完成'); return false; }
     return true;
   }
-  function openDecoderSettings() {
+  function openDecoderSettings(onClose) {
     if (drawer) closeDrawer();
     var bridge = window.HongguoNativePlayer;
     if (!bridge || typeof bridge.setCustomDecoderMode !== 'function') { notify('此安装包不支持解码设置，请更新定制版'); return; }
     var state = window.HongguoCustomRuntime.snapshot();
     var selected = bridge.customDecoderMode();
+    drawerClosed=typeof onClose==='function'?onClose:null;
     returnFocus = document.activeElement;
     drawer = document.createElement('div'); drawer.className = 'custom-overlay';
     drawer.setAttribute('role', 'dialog'); drawer.setAttribute('aria-modal', 'true'); drawer.setAttribute('aria-label', '解码方式');
@@ -102,7 +104,7 @@
     focus(drawer.querySelector('[data-decoder="' + selected + '"]') || panel.querySelector('button'));
   }
   function openMenu(pause) {
-    if (window.HongguoCustomPlayback && window.HongguoCustomPlayback.openMenu(pause)) return true;
+    if (window.HongguoCustomPlayback) return window.HongguoCustomPlayback.openMenu(pause);
     if (!initialized) return false;
     if (drawer) return true;
     var runtime = window.HongguoCustomRuntime;

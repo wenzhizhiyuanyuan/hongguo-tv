@@ -87,7 +87,9 @@ def transforms(root):
     app = replace_once(app, '  function maybePrefetchNextEpisode(video) {', '  function maybePrefetchNextEpisode(video) {\n    if (!window.HongguoChildPolicy.allows(activePlayback && activePlayback.item)) return;')
     app = replace_once(app, '  function leavePlayer() {', '  function leavePlayer() {\n    if (window.HongguoCustomRuntime && window.HongguoCustomRuntime.returnToDetail()) return;')
     app = replace_once(app, '  function closeDetail(skipPlaybackMenuReturn) {', '  function closeDetail(skipPlaybackMenuReturn) {\n    if (window.HongguoCustomRuntime && window.HongguoCustomRuntime.finishDetailReturn()) return;')
-    app = replace_once(app, '  function playEpisode(index) {', '  function playEpisode(index) {\n    if (window.HongguoCustomRuntime) window.HongguoCustomRuntime.resumeFromDetail();')
+    app = replace_once(app, '  function playEpisode(index) {', '  function playEpisode(index) {\n    if (window.HongguoCustomPlayback) window.HongguoCustomPlayback.cancelExternalReturn();\n    if (window.HongguoCustomRuntime) window.HongguoCustomRuntime.resumeFromDetail();')
+    app = replace_once(app, "    searchSuggestionReturnKey = '';\n    scheduleControlsHide();\n  }", "    searchSuggestionReturnKey = '';\n    scheduleControlsHide();\n    if (window.HongguoCustomPlayback) setTimeout(function () { window.HongguoCustomPlayback.externalPanelClosed(); }, 0);\n  }")
+    app = replace_once(app, '    discussionReturn = null;\n  }', "    discussionReturn = null;\n    if (restore !== false && window.HongguoCustomPlayback) setTimeout(function () { window.HongguoCustomPlayback.externalPanelClosed('discussion'); }, 0);\n  }")
     runtime = (custom / 'adapters/runtime.js').read_text()
     # The runtime needs access to upstream closure-owned controllers/state.
     closing = '\n}());'
