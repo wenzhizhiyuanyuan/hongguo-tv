@@ -126,6 +126,7 @@ def transforms(root):
     gradle = replace_once((root / gradle_path).read_text(), 'dependencies {', 'dependencies {\n    implementation "com.google.zxing:core:3.5.3"')
     manifest_path = 'android/app/src/main/AndroidManifest.xml'
     manifest = replace_once((root / manifest_path).read_text(), '    <application', '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application')
+    manifest = replace_once(manifest, '            android:name=".MainActivity"', '            android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"')
     manifest = replace_once(manifest, '    </application>', '        <receiver android:name=".CustomLocalUpdate$ResultReceiver" android:exported="false" />\n        <service android:name=".CustomLocalUpdate$CleanupService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />\n    </application>')
     player_path = 'android/app/src/main/java/rocks/aston/hongguotv/PlayerBridge.java'
     native_path = 'core/cmd/hongguotv/ui/native-player.js'
