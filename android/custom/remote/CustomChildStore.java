@@ -15,7 +15,6 @@ import javax.crypto.spec.PBEKeySpec;
 /** Local-only parental controls. A damaged or unwritable store denies playback and mutation. */
 public final class CustomChildStore {
     private static final int ITERATIONS = 120000, MAX_ITEMS = 500;
-    private static final long IDLE_MS = 5 * 60 * 1000L;
     private final SharedPreferences prefs;
     private final SecureRandom random = new SecureRandom();
     private JSONObject state;
@@ -56,9 +55,8 @@ public final class CustomChildStore {
 
     public synchronized boolean permitted(String candidate, boolean touch) {
         long now = SystemClock.elapsedRealtime();
-        if (broken || token == null || now < touched || now - touched >= IDLE_MS) { revoke(); return false; }
+        if (broken || token == null || now < touched || now - touched >= state.optInt("authMinutes", 10) * 60 * 1000L) { revoke(); return false; }
         if (candidate == null || !constant(token, candidate)) return false;
-        if (touch) touched = now;
         return true;
     }
 
@@ -69,7 +67,7 @@ public final class CustomChildStore {
             "items", new JSONArray(), "error", "儿童模式存储异常，请修复应用存储后重试");
         try {
             return object("configured", state.getBoolean("configured"), "enabled", enabled(),
-                "lockedUntil", state.getLong("lockedUntil"), "items", new JSONArray(state.getJSONArray("items").toString()));
+                "authMinutes", state.optInt("authMinutes", 10), "lockedUntil", state.getLong("lockedUntil"), "items", new JSONArray(state.getJSONArray("items").toString()));
         } catch (Exception e) { broken = true; revoke(); return status(); }
     }
 
@@ -119,7 +117,11 @@ public final class CustomChildStore {
                 return session(recovery);
             }
             if (!authorized(request.optString("token", ""))) return failure("请先验证家长密码");
-            if ("childChange".equals(action)) {
+            if ("childAuthDuration".equals(action)) {
+                int minutes = request.getInt("minutes");
+                if (minutes != 1 && minutes != 5 && minutes != 10 && minutes != 15 && minutes != 30) return failure("请选择有效的免密时长");
+                next.put("authMinutes", minutes);
+            } else if ("childChange".equals(action)) {
                 String pin = request.optString("newPin", "");
                 if (!validPin(pin)) return failure("请输入六位数字新密码");
                 setPin(next, pin);
@@ -157,6 +159,8 @@ public final class CustomChildStore {
         if (value.getInt("version") != 1 || !(value.get("configured") instanceof Boolean)
             || !(value.get("enabled") instanceof Boolean) || value.getInt("failures") < 0
             || value.getInt("failures") > 1000 || value.getLong("lockedUntil") < 0) throw new Exception("Invalid state");
+        int minutes = value.optInt("authMinutes", 10);
+        if (minutes != 1 && minutes != 5 && minutes != 10 && minutes != 15 && minutes != 30) throw new Exception("Invalid authorization duration");
         JSONArray items = value.getJSONArray("items");
         if (items.length() > MAX_ITEMS) throw new Exception("Too many items");
         for (int i = 0; i < items.length(); i++) {

@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var parentToken = '', authEpoch = 0;
+  var detailPanel = null, detailId = '', detailKey = '', detailGroup = 0, detailAnchor = null;
   var state = null, busy = false, polling = false, timer = null, tab = 'browse', online = false, cardsKey = '';
   var pendingCommand = null, pendingList = null, desiredList = 'browse';
   var endpoint = window.location.pathname.replace(/index\.html$/, '').replace(/\/?$/, '/') + 'command';
@@ -47,7 +48,7 @@
     request(command, function (result) {
       busy = false;
       if (result.ok) { state = result.data; message(result.message || '已发送，请查看电视状态'); render(); }
-      else message(result.error);
+      else {message(result.error);if(command.action==='detail'&&detailPanel)detailPanel.querySelector('[role=status]').textContent=result.error;}
       // Only commands that have never been sent can be drained. Never retry
       // the completed request, including an ambiguous timeout result.
       finishPending();
@@ -114,7 +115,7 @@
     cardsKey = key; by('cards').textContent = '';
     (state.items || []).forEach(function (item) {
       var card = document.createElement('article'); card.className = 'drama'; card.setAttribute('data-drama-id', String(item.id));
-      var cover = document.createElement('div'); cover.className = 'drama-cover';
+      var cover = document.createElement('button'); cover.type='button';cover.className = 'drama-cover';cover.setAttribute('aria-label','查看'+item.title+'详情');cover.onclick=function(){openPhoneDetail(item.id,cover);};
       var placeholder = document.createElement('span'); placeholder.className = 'drama-cover-placeholder'; placeholder.textContent = '暂无封面'; cover.appendChild(placeholder);
       if (typeof item.cover === 'string' && /^https:\/\//i.test(item.cover)) {
         var image = document.createElement('img'); image.alt = item.title || '剧集封面'; image.referrerPolicy = 'no-referrer'; image.setAttribute('referrerpolicy', 'no-referrer');
@@ -132,6 +133,49 @@
       by('cards').appendChild(card);
     });
   }
+  function node(tag, cls, value) { var n=document.createElement(tag);n.className=cls||'';if(value!==undefined)n.textContent=value;return n; }
+  function detailButton(label, fn, cls) { var n=node('button',cls,label);n.type='button';n.onclick=fn;return n; }
+  function closePhoneDetail() { if(detailPanel)detailPanel.parentNode.removeChild(detailPanel);detailPanel=null;detailId='';detailKey='';if(detailAnchor&&document.documentElement.contains(detailAnchor))detailAnchor.focus(); }
+  function openPhoneDetail(id, anchor, version) {
+    var extra={id:id};if(version!==undefined)extra.detailVersion=version;
+    if(!send('detail',extra))return;
+    detailId=String(id);detailKey='';detailGroup=0;detailAnchor=anchor||detailAnchor;
+    if(!detailPanel){detailPanel=node('section','phone-detail');detailPanel.setAttribute('role','dialog');detailPanel.setAttribute('aria-modal','true');detailPanel.setAttribute('aria-label','剧集详情');document.body.appendChild(detailPanel);}
+    detailPanel.textContent='';detailPanel.appendChild(detailButton('返回',closePhoneDetail,'phone-detail-back'));
+    var status=node('p','','正在加载详情…');status.setAttribute('role','status');detailPanel.appendChild(status);detailPanel.scrollTop=0;detailPanel.querySelector('button').focus();
+  }
+  function renderPhoneDetail() {
+    if(!detailPanel)return;
+    var d=state.detail;
+    if(!d||String(d.id)!==detailId){if(state.child&&state.child.enabled&&!state.parent){detailPanel.querySelector('[role=status]').textContent='请在家长管理验证密码后查看';}return;}
+    var key=JSON.stringify([d,state.child,state.parent]);if(key===detailKey)return;detailKey=key;
+    var scroll=detailPanel.scrollTop;detailPanel.textContent='';detailPanel.appendChild(detailButton('返回',closePhoneDetail,'phone-detail-back'));
+    var status=node('p','','');status.setAttribute('role','status');detailPanel.appendChild(status);
+    var hero=node('div','phone-detail-hero');
+    if(d.cover){var image=node('img');image.src=d.cover;image.alt=d.title;image.setAttribute('referrerpolicy','no-referrer');hero.appendChild(image);}
+    var info=node('div');info.appendChild(node('h1','',d.title));info.appendChild(node('p','',[(d.episodes?'共 '+d.episodes+' 集':''),d.score?d.score+' 分':''].concat(d.tags||[]).filter(Boolean).join(' · ')));hero.appendChild(info);detailPanel.appendChild(hero);
+    if(d.intro)detailPanel.appendChild(node('p','phone-detail-intro',d.intro));
+    var actions=node('div','phone-detail-actions');
+    function play(number){send('detailPlay',{id:d.id,detailVersion:d.version,value:number});}
+    var numbers=d.episodeNumbers||[];
+    var start=detailButton('开始观看',function(){play(numbers[0]);},'primary');start.disabled=d.busy||!numbers.length||d.playable===false;actions.appendChild(start);
+    if(!state.child||!state.child.enabled||state.parent)actions.appendChild(detailButton(d.favorite?'取消本机收藏':'加入本机收藏',function(){send('favorite',{id:d.id,value:!d.favorite});}));
+    if(window.HongguoPhoneChild)window.HongguoPhoneChild.card(actions,d);detailPanel.appendChild(actions);
+    if(d.busy)status.textContent='正在加载集数…';
+    if(d.error){status.textContent=d.error;detailPanel.appendChild(detailButton('重试详情',function(){openPhoneDetail(d.id,null,d.version);}));}
+    detailPanel.appendChild(node('h2','','选集'));
+    var groups=node('div','phone-episode-groups'), grid=node('div','phone-episodes');
+    function showGroup(index){detailGroup=index;grid.textContent='';Array.prototype.forEach.call(groups.children,function(b,i){b.setAttribute('aria-selected',String(i===index));});numbers.slice(index*50,index*50+50).forEach(function(number){var b=detailButton(String(number),function(){play(number);});b.disabled=d.playable===false;if(String(state.seriesId)===String(d.id)&&state.episode===number)b.setAttribute('aria-current','true');grid.appendChild(b);});}
+    for(var i=0;i<numbers.length;i+=50)(function(index){groups.appendChild(detailButton(numbers[index]+'–'+numbers[Math.min(index+49,numbers.length-1)],function(){showGroup(index/50);}));})(i);
+    detailPanel.appendChild(groups);detailPanel.appendChild(grid);showGroup(Math.min(detailGroup,Math.max(0,Math.ceil(numbers.length/50)-1)));
+    detailPanel.appendChild(node('h2','','系列剧'));
+    if(d.seasonsBusy)detailPanel.appendChild(node('p','','正在加载系列剧…'));
+    else if(d.seasonsError){detailPanel.appendChild(node('p','',d.seasonsError));detailPanel.appendChild(detailButton('重试系列剧',function(){openPhoneDetail(d.id,null,d.version);}));}
+    else if(!(d.seasons||[]).length)detailPanel.appendChild(node('p','','暂无系列剧'));
+    (d.seasons||[]).forEach(function(season){var b=detailButton(season.label||season.title,function(){openPhoneDetail(season.id,null,d.version);},'phone-season');b.disabled=season.upcoming;if(String(season.id)===String(d.id))b.setAttribute('aria-current','true');detailPanel.appendChild(b);});
+    detailPanel.scrollTop=scroll;
+  }
+  document.addEventListener('keydown',function(event){if(event.key==='Escape'&&detailPanel&&!document.querySelector('.child-password-overlay')){event.preventDefault();closePhoneDetail();}});
   function render() {
     by('results').hidden = (tab !== 'browse' && tab !== 'library' && tab !== 'allowed') || !state || state.selection !== desiredList;
     if (!state || !state.account) return;
@@ -165,7 +209,7 @@
     by('page').textContent = '第 ' + (Math.floor(state.offset / 20) + 1) + ' 页';
     by('previous-page').disabled = !state.offset;
     by('next-page').disabled = state.busy || !state.more && !state.error;
-    renderCards();
+    renderCards();renderPhoneDetail();
   }
   each('[data-tab]', function (node) { node.onclick = function () { switchTab(node.getAttribute('data-tab')); }; });
   each('[data-key]', function (node) { node.onclick = function () { send('key', { value: node.getAttribute('data-key') }); }; });

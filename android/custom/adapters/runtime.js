@@ -7,7 +7,7 @@
     var keys = { up: 19, down: 20, left: 21, right: 22, ok: 23 };
     var selection = 'browse';
     var offset = 0;
-    var remoteFavoriteBusy = false;
+    var remoteFavoriteBusy = false, phoneDetail = null, phoneDetailVersion = 0;
     function fail(message) { throw new Error(message); }
     function finite(value) { return typeof value === 'number' && isFinite(value); }
     function text(value, limit) { return String(value || '').slice(0, limit || 200); }
@@ -41,6 +41,23 @@
         cover: /^https:\/\/[^/@\s]+(?:[/?#]|$)/.test(item.cover_fallback || item.cover || '') ? text(item.cover_fallback || item.cover, 2048) : '',
         episodes: Number(item.episode_count) || 0, favorite: !!(entry && entry.favorite_at) };
     }
+    function detailSnapshot(command) {
+      var d = phoneDetail;
+      if (!d || d.epoch !== accountEpoch || !childAllows(d.item) && !parentAuthorized(command)) return null;
+      var item = d.item, result = card(item);
+      result.playable = childAllows(item); result.version = d.version; result.busy = d.busy; result.error = d.error;
+      result.intro = text(item.intro, 8000); result.tags = (item.tags || []).slice(0, 12).map(function(tag){return text(tag, 100);});
+      result.score = text(item.score, 30);
+      result.episodeNumbers = (item.episodes || []).map(function(episode){return Number(episode.index);}).filter(function(n){return finite(n)&&n>0&&Math.floor(n)===n;}).slice(0, 5000);
+      result.seasonsBusy = d.seasonsBusy; result.seasonsError = d.seasonsError;
+      result.seasons = d.seasons.filter(function(season){return childAllows(season)||parentAuthorized(command);}).map(function(season){var row=card(season);row.label=text(season.label||season.title);row.upcoming=!!season.upcoming;return row;});
+      return result;
+    }
+    function readPhoneDetail(item) {
+      var d = phoneDetail = {item:item,epoch:accountEpoch,version:++phoneDetailVersion,busy:true,error:'',seasons:[],seasonsBusy:true,seasonsError:''};
+      getDetail(item).then(function(detail){if(phoneDetail!==d||d.epoch!==accountEpoch)return;d.item=Object.assign({},item,detail);d.busy=false;}).catch(function(error){if(phoneDetail===d){d.busy=false;d.error=text(error.message||'详情加载失败',300);}});
+      getSeasonCatalog(item.series_id).then(function(items){if(phoneDetail!==d||d.epoch!==accountEpoch)return;d.seasons=items;d.seasonsBusy=false;}).catch(function(error){if(phoneDetail===d){d.seasonsBusy=false;d.seasonsError=text(error.message||'系列剧加载失败',300);}});
+    }
     function playbackStatus() {
       var panel = document.getElementById('player-status'), copy = document.getElementById('player-status-text');
       var shown = !!(panel && panel.classList && !panel.classList.contains('is-hidden'));
@@ -56,7 +73,7 @@
       var list = (child.enabled && !parent ? child.items : rows()).filter(function (row) { return row && row.series_id; });
       offset = Math.min(offset, Math.max(0, Math.floor((list.length - 1) / 20) * 20));
       var result = {
-        child: child, parent: parent, version: 1, scope: accountEpoch, page: pageMode(), selection: selection === 'parentSearch' ? 'browse' : selection, view: viewToken(),
+        detail: detailSnapshot(command), child: child, parent: parent, version: 1, scope: accountEpoch, page: pageMode(), selection: selection === 'parentSearch' ? 'browse' : selection, view: viewToken(),
         browse: pageMode() === 'search' && searchKind === 'browse',
         filters: pageMode() === 'search' && searchKind === 'browse' ? filterRows.slice(0, 12).map(function (row) {
           return { type: text(row.type, 100), label: text(row.label, 100), value: searchFilters[row.type] || '',
@@ -107,6 +124,7 @@
     function findItem(id) {
       var visible = rows().slice(offset, offset + 20);
       for (var i = 0; i < visible.length; i++) if (String(visible[i].series_id) === String(id)) return visible[i];
+      if(phoneDetail&&phoneDetail.epoch===accountEpoch&&String(phoneDetail.item.series_id)===String(id))return phoneDetail.item;
       fail('列表已变化，请刷新后重新选择');
     }
     function chooseOption(kind, value) {
@@ -127,6 +145,7 @@
           if (!parentAuthorized(command)) fail('请先验证家长身份');
           var desired = command.item && command.item.series_id;
           var matching = rows().filter(function(item) { return String(item.series_id) === String(desired); })[0];
+          if(!matching&&phoneDetail&&phoneDetail.epoch===accountEpoch&&String(phoneDetail.item.series_id)===String(desired))matching=phoneDetail.item;
           if (!matching) fail('列表已变化，请重新搜索后添加');
           return JSON.parse(window.HongguoCustomHost.childCommand(JSON.stringify({ action: 'childAdd', token: command.token, item: matching })));
         }
@@ -135,7 +154,26 @@
         if (applicationInBackground || document.hidden) fail('电视应用不在前台');
         if (!finite(command.scope) || command.scope !== accountEpoch) fail('账户状态已变化，请刷新');
         if (childState().enabled && ['navigate','browse','filter','account','loginQr','sendCode','login','cancelLogin'].indexOf(action) >= 0) fail('儿童模式下请使用家长关键词搜索，电视保持儿童界面');
-        if (action === 'navigate') navigate(command.page);
+        if (action === 'detail') {
+          var detailItem;
+          if (phoneDetail && phoneDetail.epoch === accountEpoch && command.detailVersion === phoneDetail.version) {
+            detailItem = [phoneDetail.item].concat(phoneDetail.seasons).filter(function(item){return String(item.series_id)===String(command.id);})[0];
+          } else {
+            if(command.view!==viewToken())fail('列表已变化，请刷新后重新选择');
+            detailItem = findItem(command.id);
+          }
+          if(!detailItem || !childAllows(detailItem)&&!parentAuthorized(command))fail('请家长验证后查看此剧');
+          if(detailItem.upcoming)fail('此季尚未上线');
+          readPhoneDetail(detailItem);
+        } else if(action === 'detailPlay') {
+          var d=phoneDetail;
+          if(!d||d.epoch!==accountEpoch||d.version!==command.detailVersion||String(d.item.series_id)!==String(command.id)||d.busy||d.error)fail('详情已变化或尚未加载，请刷新后重试');
+          if(!childAllows(d.item))fail('该作品不在允许列表中');
+          var number=Number(command.value);
+          if(!finite(number)||!(d.item.episodes||[]).some(function(episode){return Number(episode.index)===number;}))fail('该集尚不可播放');
+          if(searchScanOpen)closeSearchScan(false);
+          startPlayer(Object.assign({},d.item,{__explicitEpisode:true,start_episode:number}),document.activeElement,{cardLaunch:true,customDirect:true});
+        } else if (action === 'navigate') navigate(command.page);
         else if (action === 'key') {
           if (Object.prototype.hasOwnProperty.call(keys, command.value)) remoteKey(keys[command.value], false);
           else if (command.value === 'back') handleBack();
@@ -146,7 +184,8 @@
           if (!query) fail('请输入不超过100字的关键词');
           // Page entry already submits an unloaded keyword search. Supply its
           // UI query first, then avoid a second reset/request from this command.
-          if (childState().enabled && parentAuthorized(command)) {
+          if (pageMode() !== 'search' || childState().enabled && parentAuthorized(command)) {
+            searchInput.value = query;
             selection = 'parentSearch'; offset = 0; activeSearchQuery = query; searchKind = 'keyword';
             searchPager.reset({ q: query });
             return { ok: true, data: snapshot(command) };
@@ -184,6 +223,7 @@
           if (command.view !== viewToken()) fail('列表已变化，请刷新后重新选择');
           var selected = childState().enabled && !parentAuthorized(command) ? childState().items.filter(function (item) { return String(item.series_id) === String(command.id); })[0] : findItem(command.id);
           if (!selected || !childAllows(selected)) fail('该作品不在允许列表中');
+          if (searchScanOpen) closeSearchScan(false);
           startPlayer(selected, document.activeElement, { cardLaunch: true, customDirect: true });
         } else if (['pause', 'resume', 'previous', 'next', 'seek', 'episode', 'speed', 'quality'].indexOf(action) >= 0) {
           requirePlayer(command);
@@ -308,7 +348,7 @@
     function presentation() {
       var data = accountData || {}, p = pager();
       return { detail: detailModalOpen, child: childState(), page: pageMode(), player: pageMode() === 'player', featured: featuredItem,
-        feed: feedItems.slice(),
+        feed: feedItems.slice(), homeRecommendations: typeof feedPager !== 'undefined' ? feedPager.items.slice() : [],
         history: visibleLibraryEntries('history', 'all').map(function (entry) { return Object.assign({}, entry.drama, { resume: entry.progress || entry }); }).filter(childAllows),
         favorites: visibleLibraryEntries('favorites', 'all').map(function (entry) { return entry.drama; }),
         account: { loggedIn: !!data.logged_in, name: text(data.profile && data.profile.name) },
@@ -380,5 +420,6 @@
       notify();
     }
     return { snapshot: snapshot, dispatch: dispatch, presentation: presentation,
+      focusTarget: function(){return remoteFocusTarget() || document.activeElement;},
       subscribe: subscribe, notify: notify, cover: setCover, ui: ui, pairingOpened: pairingOpened, pairingClosed: pairingClosed, childChanged: childChanged, childState: childState, returnToDetail: returnToDetail, finishDetailReturn: finishDetailReturn, resumeFromDetail: resumeFromDetail };
   }());

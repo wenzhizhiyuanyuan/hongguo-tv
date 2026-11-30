@@ -91,6 +91,11 @@
     body.appendChild(el('p', '', '在已配对的手机遥控页面添加儿童可看的剧集。移除后，该剧也会从儿童观看记录中隐藏。'));
     body.appendChild(button(s.enabled ? '退出儿童模式' : '开启儿童模式', function () { command({ action: state().enabled ? 'childDisable' : 'childEnable', token: token }, close); }));
     body.appendChild(button('修改家长密码', function () { if (!busy) keypad('change'); }));
+    body.appendChild(button('手机免密时长 · '+(s.authMinutes||10)+' 分钟', function(){
+      shell('手机免密时长');
+      [1,5,10,15,30].forEach(function(minutes){body.appendChild(button(minutes+' 分钟',function(){command({action:'childAuthDuration',token:token,minutes:minutes},manage);}));});
+      body.appendChild(button('返回',manage));focus(body.querySelector('button'));
+    }));
     var items = (s.items || []).slice().sort(byTitle), list = el('div', 'child-manage-list');
     for (var i = 0; i < items.length; i++) (function (item) { list.appendChild(button('移除 · ' + item.title, function () { command({ action: 'childRemove', token: token, id: item.series_id }, manage); })); }(items[i]));
     body.appendChild(list); body.appendChild(button('完成', close)); focus(body.querySelector('button'));

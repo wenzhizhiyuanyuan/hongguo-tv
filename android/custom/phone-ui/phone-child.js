@@ -22,6 +22,17 @@
   }
   function cardAuthorization(item, allowed, anchor) {
     if (cardDialog) return;
+    if(token && current && current.parent){
+      if(busy)return;busy=true;anchor.disabled=true;
+      var action={action:allowed?'childRemove':'childAdd',token:token};
+      if(allowed)action.id=item.id;else action.item={series_id:item.id,title:item.title};
+      window.HongguoPhone.request(action,function(result){
+        busy=false;anchor.disabled=false;
+        if(result.ok){window.HongguoPhone.message(allowed?'已移出儿童列表':'已加入儿童列表');window.HongguoPhone.refresh();}
+        else if(/验证家长|密码/.test(result.error||'')){token='';window.HongguoPhone.authenticate('');cardAuthorization(item,allowed,anchor);}
+        else{window.HongguoPhone.message(result.error);window.HongguoPhone.refresh();}
+      });return;
+    }
     var overlay = document.createElement('div'); overlay.className = 'child-password-overlay'; overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true'); overlay.setAttribute('aria-labelledby','child-password-title');
     var form = document.createElement('form'); form.className = 'child-password-panel'; overlay.appendChild(form);
     var heading = document.createElement('h2'); heading.id = 'child-password-title'; heading.textContent = allowed ? '移出儿童列表' : '加入儿童列表'; form.appendChild(heading);

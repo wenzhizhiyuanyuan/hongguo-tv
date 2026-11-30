@@ -141,9 +141,9 @@
     add(feedBottom,'暂停','transport',function(){var s=state();if(s.errorPlayback)ui('retry');else command(s.playing?'pause':'resume');showHud();});
     add(feedBottom,'选集','episodes',function(){openExternalPanel('detail',function(){return command('panel','episodes');});});
     add(feedBottom,'设置','settings',openSettings);
-    add(feedBottom,'倍速','speed',function(){openChoice('speed');});
     add(feedBottom,'上一部','previous',function(){ui('previous');focus(feedCenter());});
     add(feedBottom,'下一部','next',function(){ui('next');focus(feedCenter());});
+    add(feedBottom,'倍速','speed',function(){openChoice('speed');});
     root.appendChild(feedTop);root.appendChild(feedBottom);
   }
   function feedKey(code,repeat) {

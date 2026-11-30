@@ -27,7 +27,7 @@ public final class CustomTvHost {
     public interface Host { boolean trusted(); }
     private static final int MAX_BODY = 16384, MAX_ASSET = 102400;
     private static final Set<String> COMMANDS = new HashSet<>(Arrays.asList(
-        "status", "key", "navigate", "search", "browse", "filter", "more", "play", "episode", "previous",
+        "status", "detail", "detailPlay", "key", "navigate", "search", "browse", "filter", "more", "play", "episode", "previous",
         "next", "pause", "resume", "seek", "speed", "quality", "list", "account",
         "loginQr", "sendCode", "login", "cancelLogin", "favorite"));
     private final Activity activity;
@@ -41,6 +41,14 @@ public final class CustomTvHost {
     private volatile String error = "请在电视上打开手机配对";
     private volatile AlertDialog dialog;
     private boolean restorePairingFocus;
+    private int preferredPort = 47831;
+    private final Runnable maintainConnection = new Runnable() {
+        @Override public void run() {
+            if (closed) return;
+            if (foreground && host.trusted()) ensureSession();
+            main.postDelayed(this, 3000);
+        }
+    };
 
     public CustomTvHost(Activity activity, WebView webView, Host host) {
         this.activity = activity; this.webView = webView; this.host = host; this.child = new CustomChildStore(activity);
@@ -50,20 +58,23 @@ public final class CustomTvHost {
                 && !current.stopped && current.addressAvailable()
                 && (child.status().optBoolean("configured") ? child.permitted(current.updateParentToken, false) : current.updateApproved);
         });
+        preferredPort = activity.getPreferences(0).getInt("custom_remote_port", 47831);
         webView.addJavascriptInterface(this, "HongguoCustomHost");
+        main.post(maintainConnection);
     }
 
     /** Invoke on the UI thread after a trusted page finishes loading. */
-    public void loaded() { revoke(); }
+    public void loaded() { revoke(); ensureSession(); }
 
-    /** Invoke from Activity.onResume/onPause; backgrounding always revokes pairing. */
+    /** Keep the listener for this Activity session; background commands remain denied. */
     public void foreground(boolean value) {
         foreground = value;
-        if (!value) revoke();
+        if (value) ensureSession();
+        else child.revoke();
     }
 
     public void close() {
-        closed = true; foreground = false; revoke(); updates.close();
+        closed = true; foreground = false; main.removeCallbacks(maintainConnection); revoke(); updates.close();
         webView.removeJavascriptInterface("HongguoCustomHost");
     }
 
@@ -88,17 +99,23 @@ public final class CustomTvHost {
         return result[0];
     }
 
+    private void ensureSession() {
+        if (closed || !foreground || !host.trusted()) return;
+        boolean showing = dialog != null && dialog.isShowing();
+        if (session != null && (session.stopped || !session.addressAvailable())) revoke();
+        if (session != null) return;
+        try {
+            session = new Session(privateAddress());
+            session.start();
+            error = "";
+            if (showing) main.post(this::showPairing);
+        } catch (Exception e) { error = "无法开启局域网遥控，请检查 Wi-Fi 连接"; }
+    }
+
     @JavascriptInterface public void showPairing() {
         main.post(() -> {
             if (closed || !foreground || !host.trusted()) return;
-            if (session != null && (session.stopped || !session.addressAvailable())) revoke();
-            if (session == null) {
-                try {
-                    session = new Session(privateAddress());
-                    session.start();
-                    error = "";
-                } catch (Exception e) { error = "无法开启局域网遥控，请检查 Wi-Fi 连接"; }
-            }
+            ensureSession();
             if (dialog != null && dialog.isShowing()) return;
             Session current = session;
             webView.evaluateJavascript("window.HongguoCustomRuntime&&window.HongguoCustomRuntime.pairingOpened()", ignored -> {
@@ -150,7 +167,7 @@ public final class CustomTvHost {
         } catch (Exception ignored) { /* The selectable URL remains a complete fallback. */ }
         TextView address = new TextView(activity);
         address.setText("手机与电视连接同一局域网，扫码或在浏览器打开：\n\n" + url
-            + "\n\n退出应用或进入后台后需重新配对。");
+            + "\n\n本次使用期间保持连接；电视在后台时暂停遥控。");
         address.setTextIsSelectable(true);
         address.setPadding(0, 12, 0, 0);
         layout.addView(address);
@@ -223,8 +240,11 @@ public final class CustomTvHost {
             for (byte value : random) hex.append(String.format(Locale.US, "%02x", value & 255));
             token = hex.toString();
             ServerSocket candidate = new ServerSocket();
-            try { candidate.bind(new InetSocketAddress(address, 47831), 8); }
-            catch (BindException occupied) { candidate.close(); candidate = new ServerSocket(); candidate.bind(new InetSocketAddress(address, 0), 8); }
+            candidate.setReuseAddress(true);
+            try { candidate.bind(new InetSocketAddress(address, preferredPort), 8); }
+            catch (BindException occupied) { candidate.close(); candidate = new ServerSocket(); candidate.setReuseAddress(true); candidate.bind(new InetSocketAddress(address, 0), 8); }
+            preferredPort = candidate.getLocalPort();
+            activity.getPreferences(0).edit().putInt("custom_remote_port", preferredPort).apply();
             server = candidate;
             authority = address.getHostAddress() + ":" + server.getLocalPort();
             origin = "http://" + authority;
@@ -379,7 +399,7 @@ public final class CustomTvHost {
         if (!(data instanceof JSONObject) || !(((JSONObject) data).opt("ok") instanceof Boolean))
             return failure("电视返回了无效结果");
         if (((JSONObject) data).optBoolean("ok") &&
-                ("play".equals(command.optString("action")) || "resume".equals(command.optString("action")))) {
+                ("play".equals(command.optString("action")) || "detailPlay".equals(command.optString("action")) || "resume".equals(command.optString("action")))) {
             main.post(() -> {
                 if (session != current || !foreground || dialog == null) return;
                 restorePairingFocus = false;

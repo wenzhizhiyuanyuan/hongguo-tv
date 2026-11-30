@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 STUBS = {
+    'android/content/SharedPreferences.java': 'package android.content; public class SharedPreferences {public int getInt(String key,int fallback){return fallback;} public Editor edit(){return new Editor();} public static class Editor {public Editor putInt(String key,int value){return this;} public void apply(){}}}',
     'android/graphics/Bitmap.java': 'package android.graphics; public class Bitmap {public enum Config{ARGB_8888} public static Bitmap createBitmap(int[] p,int w,int h,Config c){return new Bitmap();}}',
     'android/graphics/Color.java': 'package android.graphics; public class Color {public static final int BLACK=0xff000000, WHITE=0xffffffff;}',
     'android/view/Gravity.java': 'package android.view; public class Gravity {public static final int CENTER_HORIZONTAL=1;}',
@@ -17,16 +18,16 @@ STUBS = {
     'android/widget/ImageView.java': 'package android.widget; public class ImageView {public ImageView(android.app.Activity a){} public void setImageBitmap(android.graphics.Bitmap b){} public void setContentDescription(String s){}}',
     'android/widget/TextView.java': 'package android.widget; public class TextView {public TextView(android.app.Activity a){} public void setText(String s){} public void setTextIsSelectable(boolean b){} public void setPadding(int a,int b,int c,int d){}}',
 
-    'android/app/Activity.java': '''package android.app; public class Activity { public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager();} }''',
+    'android/app/Activity.java': '''package android.app; public class Activity { public android.content.SharedPreferences getPreferences(int mode){return new android.content.SharedPreferences();} public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager();} }''',
     'android/content/res/AssetManager.java': '''package android.content.res; public class AssetManager {public java.io.InputStream open(String name){return new java.io.ByteArrayInputStream("phone asset".getBytes());}}''',
     'android/content/DialogInterface.java': '''package android.content; public interface DialogInterface {interface OnClickListener {void onClick(DialogInterface d,int which);} interface OnDismissListener {void onDismiss(DialogInterface d);}}''',
-    'android/app/AlertDialog.java': '''package android.app; public class AlertDialog {public static final int BUTTON_POSITIVE=-1, BUTTON_NEGATIVE=-2; public android.widget.Button getButton(int which){return new android.widget.Button();} public void setOnDismissListener(android.content.DialogInterface.OnDismissListener l){} public void dismiss(){} public void show(){} public static class Builder {public Builder(Activity a){} public Builder setView(Object v){return this;} public Builder setTitle(String s){return this;} public Builder setMessage(String s){return this;} public Builder setPositiveButton(String s,android.content.DialogInterface.OnClickListener l){return this;} public Builder setNegativeButton(String s,android.content.DialogInterface.OnClickListener l){return this;} public AlertDialog create(){return new AlertDialog();}}}''',
+    'android/app/AlertDialog.java': '''package android.app; public class AlertDialog {public static final int BUTTON_POSITIVE=-1, BUTTON_NEGATIVE=-2; public android.widget.Button getButton(int which){return new android.widget.Button();} public void setOnDismissListener(android.content.DialogInterface.OnDismissListener l){} public boolean isShowing(){return false;} public void dismiss(){} public void show(){} public static class Builder {public Builder(Activity a){} public Builder setView(Object v){return this;} public Builder setTitle(String s){return this;} public Builder setMessage(String s){return this;} public Builder setPositiveButton(String s,android.content.DialogInterface.OnClickListener l){return this;} public Builder setNegativeButton(String s,android.content.DialogInterface.OnClickListener l){return this;} public AlertDialog create(){return new AlertDialog();}}}''',
     'android/os/Looper.java': '''package android.os; public class Looper {static final Looper MAIN=new Looper(); public static Looper myLooper(){return MAIN;} public static Looper getMainLooper(){return MAIN;}}''',
-    'android/os/Handler.java': '''package android.os; public class Handler {public static volatile boolean hold; public static volatile Runnable pending; public Handler(Looper l){} public boolean post(Runnable r){if(hold)pending=r;else r.run();return true;}}''',
+    'android/os/Handler.java': '''package android.os; public class Handler {public static volatile boolean hold; public static volatile Runnable pending; public Handler(Looper l){} public void removeCallbacks(Runnable r){} public boolean postDelayed(Runnable r,long delay){return true;} public boolean post(Runnable r){if(hold)pending=r;else r.run();return true;}}''',
     'android/os/SystemClock.java': '''package android.os; public class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}''',
     'android/webkit/JavascriptInterface.java': '''package android.webkit; public @interface JavascriptInterface {}''',
     'android/webkit/ValueCallback.java': '''package android.webkit; public interface ValueCallback<T>{void onReceiveValue(T value);}''',
-    'android/webkit/WebView.java': '''package android.webkit; public class WebView {public int calls; public String result="{\\\"ok\\\":true,\\\"data\\\":{\\\"page\\\":\\\"home\\\"}}"; public void addJavascriptInterface(Object o,String n){} public void removeJavascriptInterface(String n){} public void evaluateJavascript(String s,ValueCallback<String> callback){calls++;if(callback!=null)callback.onReceiveValue(org.json.JSONObject.quote(result));}}''',
+    'android/webkit/WebView.java': '''package android.webkit; public class WebView {public boolean requestFocus(){return true;} public boolean postDelayed(Runnable r,long delay){r.run();return true;} public int calls; public String result="{\\\"ok\\\":true,\\\"data\\\":{\\\"page\\\":\\\"home\\\"}}"; public void addJavascriptInterface(Object o,String n){} public void removeJavascriptInterface(String n){} public void evaluateJavascript(String s,ValueCallback<String> callback){calls++;if(callback!=null)callback.onReceiveValue(org.json.JSONObject.quote(result));}}''',
     'android/widget/Button.java': 'package android.widget; public class Button {public boolean requestFocus(){return true;} public void setFocusableInTouchMode(boolean b){} public boolean post(Runnable r){r.run();return true;}}',
     'rocks/aston/hongguotv/CustomChildStore.java': '''package rocks.aston.hongguotv; public class CustomChildStore {
         public CustomChildStore(android.app.Activity activity){}
@@ -63,8 +64,7 @@ public class TransportCheck {
  static JSONObject body(String response)throws Exception{return new JSONObject(response.substring(response.indexOf("\r\n\r\n")+4));}
  public static void main(String[] args)throws Exception {
   android.webkit.WebView view=new android.webkit.WebView();
-  CustomTvHost host=new CustomTvHost(new android.app.Activity(),view,()->true);host.foreground(true);
-  check(new JSONObject(host.connection()).getString("url").isEmpty(),"Connection must not start pairing");
+  CustomTvHost host=new CustomTvHost(new android.app.Activity(),view,()->true);host.foreground(true);host.disconnect();
   Class<?> cls=Class.forName("rocks.aston.hongguotv.CustomTvHost$Session");
   Constructor<?> constructor=cls.getDeclaredConstructors()[0];constructor.setAccessible(true);
   Object session=constructor.newInstance(host,InetAddress.getByName("127.0.0.1"));
@@ -91,10 +91,11 @@ public class TransportCheck {
    android.os.Handler.hold=false;android.os.Handler.pending.run();
    check(view.calls==calls,"Expired queued command must not execute");
    host.foreground(false);
-   check(!host.authorized(token,System.currentTimeMillis()+1000),"Background revokes token");
+   check(!host.authorized(token,System.currentTimeMillis()+1000),"Background denies commands");
    check(new JSONObject(host.connection()).getString("url").isEmpty(),"Background hides connection");
    boolean closed=false;try(Socket s=new Socket("127.0.0.1",port)){}catch(IOException expected){closed=true;}
-   check(closed,"Background closes listener");
+   check(!closed,"Background retains listener");
+   host.foreground(true);check(host.authorized(token,System.currentTimeMillis()+1000),"Resume reuses pairing");
    System.out.println("PASS: pairing, Host/Origin, whitelist, result envelopes, deadline, queued cancellation, foreground revocation");
   } finally {android.os.Handler.hold=false;host.close();}
  }

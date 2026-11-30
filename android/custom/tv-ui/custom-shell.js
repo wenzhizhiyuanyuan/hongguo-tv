@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var runtime, root, rail, home, mine, status, settings, settingsNav, settingsBody, settingsRows, originalSettings;
-  var settingsGroup = 0, settingsButtons = [], lastChildEnabled = null;
+  var settingsGroup = 1, settingsButtons = [], lastChildEnabled = null;
   var pendingInitialFocus = true, returnScreen = 'home', lastLayout = '', screen = 'home', current = null, initialized = false, lastContent = null, lastPage = null;
   var nav = [], shelves = {}, metrics = {};
   var destinations = [['home','⌂','首页'],['feed','▷','推荐'],['search','⌕','搜索'],['rank','≋','排行榜'],['mine','♡','我的'],['pair','▣','扫码'],['settings','⚙','设置']];
@@ -54,6 +54,7 @@
     if(next==='settings'&&runtime.childState().enabled)showSettingsGroup(3);
     render(runtime.presentation());
     if(next==='settings')focus(settingsButtons[settingsGroup]);
+    if(next==='search')setTimeout(function(){if(screen==='search')focus(document.getElementById('search-scan'));},0);
     if (next === 'feed') setTimeout(function(){if(screen==='feed')focus(document.getElementById('hero-feed-focus'));},0);
   }
   function enterPlayer() { screen = 'player'; if (current) render(current); }
@@ -130,7 +131,7 @@
     ['应用更新','播放','外观与操作','账户','关于应用'].forEach(function(label,index){
       var b=action(label,'custom-settings-category-'+index,function(){showSettingsGroup(index);focus(Array.prototype.slice.call(settingsBody.querySelectorAll('button')).filter(visible)[0]||b);},'custom-settings-category');
       b.addEventListener('focus',function(){showSettingsGroup(index);});settingsButtons.push(b);settingsNav.appendChild(b);
-    });settings.appendChild(settingsNav);settings.appendChild(settingsBody);root.appendChild(settings);showSettingsGroup(0);
+    });[1,2,3,0,4].forEach(function(index){settingsNav.appendChild(settingsButtons[index]);});settings.appendChild(settingsNav);settings.appendChild(settingsBody);root.appendChild(settings);showSettingsGroup(1);
   }
   function settingRow(label,description,fn) {
     var row=action('','custom-setting-'+settingsRows.children.length,fn,'custom-setting-row');
@@ -173,6 +174,7 @@
   function init() {
     if(initialized || /(?:[?&])ui=upstream(?:&|$)/.test(window.location.search))return;runtime=window.HongguoCustomRuntime;if(!runtime || !runtime.presentation || !runtime.ui)return;initialized=true;
     document.documentElement.classList.add('custom-shell-enabled');buildRail();
+    var scan=document.getElementById('search-scan');if(scan)scan.addEventListener('click',function(event){if(window.HongguoCustomHost){event.preventDefault();event.stopImmediatePropagation();choose('pair');}},true);
     [['search-pagination','search-results'],['rank-pagination','rank-list'],['new-pagination','new-grid'],['calendar-pagination','calendar-list'],['library-pagination','library-grid'],['follow-pagination','follow-grid'],['reservation-pagination','reservation-list']].forEach(function(pair){
       var message=document.getElementById(pair[0]),content=document.getElementById(pair[1]);
       if(message&&content&&message.parentNode===content.parentNode)content.parentNode.insertBefore(message,content);
@@ -188,8 +190,8 @@
       if(state.page==='recommend'){if(screen!=='home'&&screen!=='feed')screen=returnScreen;}
       else if(!(screen==='mine'&&state.page==='account') && !((screen==='browse'||screen==='search')&&state.page==='search'))screen=state.page;
     }
-    var child=!!(state.child&&state.child.enabled), changedChild=lastChildEnabled!==child;
-    if(changedChild){lastChildEnabled=child;settingsBody.removeAttribute('data-group');showSettingsGroup(child?3:0);}
+    var child=!!runtime.childState().enabled, changedChild=lastChildEnabled!==child;
+    if(changedChild){lastChildEnabled=child;settingsBody.removeAttribute('data-group');showSettingsGroup(child?3:1);}
     if(child&&!state.player&&['home','settings'].indexOf(screen)<0)screen='home';
     if(child&&changedChild&&!state.player){screen='home';returnScreen='home';pendingInitialFocus=true;if(state.page!=='recommend')setTimeout(function(){if(runtime.childState().enabled)choose('home');},0);}
     for(var c=0;c<settingsButtons.length;c++){settingsButtons[c].hidden=child&&(c===0||c===1||c===4);settingsButtons[c].textContent=child&&c===3?'家长管理':['应用更新','播放','外观与操作','账户','关于应用'][c];}
@@ -201,7 +203,7 @@
     var message=(screen==='home'||screen==='mine')?(state.error ? String(state.error) : state.busy?'正在加载…':''):'';text(status,message);status.style.display=message?'':'none';document.documentElement.classList.toggle('custom-shell-has-status',!!message);
     var allowed=child?(state.child.items||[]):[],ids={};allowed.forEach(function(item){ids[String(item.series_id)]=true;});
     updateShelf('history',child?(state.history||[]).filter(function(item){return ids[String(item.series_id||item.id)];}):state.history);
-    shelves.feed.section.querySelector('h2').textContent=child?'允许列表':'为你推荐';shelves.feed.track.classList.toggle('custom-allowed-track',child);updateShelf('feed',child?allowed:state.feed);
+    shelves.feed.section.querySelector('h2').textContent=child?'允许列表':'为你推荐';shelves.feed.track.classList.toggle('custom-allowed-track',child);updateShelf('feed',child?allowed:(state.homeRecommendations||state.feed));
     if (pendingInitialFocus && !state.detail && screen === 'home' && state.history && state.history.length) {
       // Apply after upstream navigation has restored its own sidebar focus.
       setTimeout(function () {
@@ -215,9 +217,9 @@
   }
   function activeSidebar(){for(var i=0;i<nav.length;i++)if(nav[i].classList.contains('is-selected'))return nav[i];return nav[0]||null;}
   function visible(n){return n&&!n.disabled&&n.getClientRects().length>0;}
-  function firstContentFocus(){if(screen==='feed')return document.getElementById('hero-feed-focus');if(lastContent&&document.documentElement.contains(lastContent)&&visible(lastContent))return lastContent;var area=screen==='home'?home:screen==='mine'?mine:screen==='settings'?settings:null;return area&&Array.prototype.slice.call(area.querySelectorAll('button')).filter(visible)[0]||null;}
+  function firstContentFocus(){if(screen==='feed')return document.getElementById('hero-feed-focus');if(screen==='search')return document.getElementById('search-scan');if(lastContent&&document.documentElement.contains(lastContent)&&visible(lastContent))return lastContent;var area=screen==='home'?home:screen==='mine'?mine:screen==='settings'?settings:null;return area&&Array.prototype.slice.call(area.querySelectorAll('button')).filter(visible)[0]||null;}
   function beforeKey(key,repeat){
-    if(!initialized || runtime.presentation().overlay)return false;var active=document.activeElement;
+    if(!initialized || runtime.presentation().overlay)return false;var active=navigationFocus();
     if(!rail.contains(active)&&!root.contains(active))return false;
     if(key==='Enter'){if(!repeat&&active&&typeof active.click==='function')active.click();return true;}
     var direction={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[key];if(!direction)return false;
@@ -225,7 +227,7 @@
       var shownNav=nav.filter(visible),idx=shownNav.indexOf(active);if(direction==='up')focus(shownNav[Math.max(0,idx-1)]);else if(direction==='down')focus(shownNav[Math.min(shownNav.length-1,idx+1)]);else if(direction==='right'){var target=firstContentFocus();if(target)focus(target);else return false;}return true;
     }
     if(screen==='settings'&&settings.contains(active)){
-      var categories=settingsButtons.filter(visible), rows=Array.prototype.slice.call(settingsBody.querySelectorAll('button,input,select')).filter(visible);
+      var categories=[1,2,3,0,4].map(function(index){return settingsButtons[index];}).filter(visible), rows=Array.prototype.slice.call(settingsBody.querySelectorAll('button,input,select')).filter(visible);
       var inCategories=settingsNav.contains(active), entries=inCategories?categories:rows, position=entries.indexOf(active);
       if(direction==='left')focus(inCategories?activeSidebar():settingsButtons[settingsGroup]);
       else if(direction==='right'){if(inCategories)focus(rows[0]);}
@@ -240,10 +242,11 @@
     }
     if(best)focus(best);else if(direction==='left'||direction==='up')focus(activeSidebar());return true;
   }
-  function atRoot(){return initialized&&!runtime.presentation().overlay&&screen!=='player'&&rail.contains(document.activeElement);}
+  function navigationFocus(){var active=document.activeElement;if(active&&active.hasAttribute('data-focus')&&visible(active))return active;return runtime.focusTarget?runtime.focusTarget():active;}
+  function atRoot(){return initialized&&!runtime.presentation().overlay&&screen!=='player'&&rail.contains(navigationFocus());}
   function beforeBack(){
     if(!initialized||runtime.presentation().overlay||screen==='player'||atRoot())return false;
-    if(screen==='settings'&&settingsBody.contains(document.activeElement)){focus(settingsButtons[settingsGroup]);return true;}
+    if(screen==='settings'&&settingsBody.contains(navigationFocus())){focus(settingsButtons[settingsGroup]);return true;}
     focus(activeSidebar());return true;
   }
   window.HongguoCustomShell={init:init,beforeKey:beforeKey,beforeBack:beforeBack,atRoot:atRoot,activeSidebar:activeSidebar,firstContentFocus:firstContentFocus,render:render,enterPlayer:enterPlayer};

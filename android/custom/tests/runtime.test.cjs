@@ -24,14 +24,14 @@ function harness() {
     accountEpoch: 3, applicationInBackground: false, mode: 'recommend',
     activePlayback: { item, episode: 2 }, feedItems: [item], feedIndex: 0, featuredItem: item,
     searchItems: [item], rankItems: [item], newItems: [item], searchInput: { value: '' },
-    searchPager: { loaded: false, hasMore: () => false }, searchKind: 'browse', activeSearchQuery: '',
+    searchPager: { loaded: false, hasMore: () => false, reset: args => calls.push(['reset', args.q]) }, searchKind: 'browse', activeSearchQuery: '',
     rankPager: null, libraryError: '', libraryLoaded: true,
     playbackQuality: '', playbackSpeeds: [1, 1.5, 2], playbackQualities: ['720p'],
     accountData: { logged_in: false, profile: { name: 'Viewer' } }, accountQR: null,
     accountBusy: false, accountNotice: '', accountCountdownUntil: 0, accountLoginMethod: '',
     detailModalOpen: false, playerOptionsOpen: false, confirmOpen: false,
     discussionOpen: false, supportModalOpen: false, rankFilterOpen: false,
-    detailCastOpen: false, actorWorksOpen: false, endRecommendations: null,
+    searchScanOpen: false, detailCastOpen: false, actorWorksOpen: false, endRecommendations: null,
     pageMode: () => state.mode, isPlaybackPage: () => state.mode === 'recommend',
     isLibraryPage: () => ['history', 'favorites'].includes(state.mode),
     visibleLibraryEntries: () => [{ drama: item }], libraryEntry: () => null,
@@ -112,7 +112,8 @@ test('search, seek and episode dispatch the existing implementation exactly once
   assert.deepEqual(h.calls.splice(0), [['playFeedItem', 0, 4, 0]]);
   assert.equal(h.send({ action: 'search', query: ' Example ' }).ok, true);
   assert.equal(h.state.searchInput.value, 'Example');
-  assert.deepEqual(h.calls, [['activatePage', 'search'], ['submitSearch']]);
+  assert.deepEqual(h.calls, [['reset', 'Example']]);
+  assert.equal(h.state.mode, 'recommend');
 });
 
 test('phone login and code requests use the original account actions once', () => {
@@ -135,8 +136,9 @@ test('search submits once with the new query on every page-entry path', () => {
     h.state.searchInput.value = 'Old query';
     h.state.submitSearch = () => h.calls.push(['submitSearch', h.state.searchInput.value, h.state.activeSearchQuery]);
     assert.equal(h.send({ action: 'search', query: 'New query' }).ok, true);
-    assert.deepEqual(h.calls.filter(call => call[0] === 'submitSearch'), [['submitSearch', 'New query', 'New query']]);
-    assert.equal(h.calls.filter(call => call[0] === 'activatePage').length, mode === 'search' ? 0 : 1);
+    assert.deepEqual(h.calls.filter(call => call[0] === 'submitSearch' || call[0] === 'reset'), mode === 'search' ? [['submitSearch', 'New query', 'New query']] : [['reset', 'New query']]);
+    assert.equal(h.state.mode, mode);
+    assert.equal(h.calls.filter(call => call[0] === 'activatePage').length, 0);
   }
 });
 
@@ -226,4 +228,32 @@ test('expired parent authorization immediately removes unrestricted results', ()
   assert.equal(response.data.parent, false);
   assert.equal(response.data.items.length, 0);
   assert.equal(response.data.selection, 'allowed');
+});
+
+test('phone details reuse existing loaders without TV navigation and play only a selected loaded episode', async () => {
+  const h = harness();
+  h.state.getDetail = item => {h.calls.push(['getDetail',item.series_id]);return Promise.resolve({series_id:item.series_id,title:'Detail',episodes:[{index:1,vid:'private-video'},{index:2}],intro:'简介',tags:['玄幻']});};
+  h.state.getSeasonCatalog = id => {h.calls.push(['getSeasonCatalog',id]);return Promise.resolve([{series_id:'series-2',title:'第二季'}]);};
+  const view=h.runtime.snapshot().view;
+  assert.equal(h.send({action:'detail',id:'series-1',view}).ok,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  const d=h.runtime.snapshot().detail;
+  assert.equal(d.intro,'简介');assert.deepEqual(Array.from(d.episodeNumbers),[1,2]);assert.equal(d.seasons[0].id,'series-2');
+  assert.equal(JSON.stringify(d).includes('private-video'),false);
+  assert.equal(h.state.mode,'recommend');assert.equal(h.calls.some(c=>c[0]==='startPlayer'||c[0]==='activatePage'),false);
+  assert.equal(h.send({action:'detailPlay',id:d.id,detailVersion:d.version,value:3}).ok,false);
+  assert.equal(h.send({action:'detailPlay',id:d.id,detailVersion:d.version,value:2}).ok,true);
+  const play=h.calls.find(c=>c[0]==='startPlayer');assert.equal(play[1].start_episode,2);assert.equal(play[1].__explicitEpisode,true);
+  assert.equal(h.send({action:'detail',id:'series-2',detailVersion:d.version}).ok,true);
+  assert.equal(h.send({action:'detailPlay',id:d.id,detailVersion:d.version,value:1}).ok,false);
+});
+
+test('child mode blocks unauthorized detail playback even after a parent viewed the detail', async () => {
+  const h=harness();let allowed=true;
+  h.state.window.HongguoChildPolicy={state:()=>({enabled:true,items:[]}),allows:()=>allowed};
+  h.state.getDetail=item=>Promise.resolve({...item,episodes:[{index:1}]});h.state.getSeasonCatalog=()=>Promise.resolve([]);
+  assert.equal(h.send({action:'detail',id:'series-1',view:h.runtime.snapshot().view}).ok,true);
+  await new Promise(resolve=>setImmediate(resolve));const d=h.runtime.snapshot().detail;allowed=false;
+  assert.equal(h.send({action:'detailPlay',id:d.id,detailVersion:d.version,value:1}).ok,false);
+  assert.equal(h.runtime.snapshot().detail,null);
 });
