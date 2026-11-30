@@ -33,7 +33,7 @@ def transforms(root):
     menu = '  function togglePlaybackCommandMenu() {'
     app = replace_once(app, menu, menu + '\n    if (window.HongguoCustomUI && window.HongguoCustomUI.openMenu(false)) return;')
     back = '  function handleBack() {'
-    app = replace_once(app, back, back + '\n    if (window.HongguoChildUI && window.HongguoChildUI.beforeBack()) return true;\n    if (window.HongguoCustomNavigation) window.HongguoCustomNavigation.clear();\n    if (window.HongguoCustomUI && window.HongguoCustomUI.beforeBack()) return true;\n    if (window.HongguoCustomShell && window.HongguoCustomShell.beforeBack()) return true;')
+    app = replace_once(app, back, back + '\n    if (window.HongguoChildUI && window.HongguoChildUI.beforeBack()) return true;\n    if (window.HongguoCustomNavigation) window.HongguoCustomNavigation.clear();\n    if (window.HongguoCustomUI && window.HongguoCustomUI.beforeBack()) return true;\n    if (window.HongguoCustomShell && window.HongguoCustomShell.beforeBack()) return true;\n    if (window.HongguoCustomShell && window.HongguoCustomShell.atRoot()) return false;')
     presentation_hooks = [
         ('  function activeSidebar() {', '  function activeSidebar() {\n    var customSidebar = window.HongguoCustomShell && window.HongguoCustomShell.activeSidebar();\n    if (customSidebar) return customSidebar;'),
         ('  function firstContentFocus() {', '  function firstContentFocus() {\n    var customContentFocus = window.HongguoCustomShell && window.HongguoCustomShell.firstContentFocus();\n    if (customContentFocus) return customContentFocus;'),
@@ -65,6 +65,24 @@ def transforms(root):
         raise ValueError('Episode render block changed')
     original = app[first:last]
     app = replace_once(app, original, '    if (!(window.HongguoCustomUI && window.HongguoCustomUI.renderEpisodes(nodes, item, playEpisode, detailEpisodeNumber(item)))) {\n' + original + '\n    }')
+    # Presentation routing only: catalog cards open detail; explicit playback stays direct.
+    app = replace_once(app, '  function startPlayer(item, returnFocus, startOptions) {', """  function startPlayer(item, returnFocus, startOptions) {
+    if (window.HongguoCustomUI && window.HongguoCustomUI.shouldOpenDetail(item, returnFocus, startOptions)) {
+      openDetail(item, 'overview', returnFocus); return;
+    }""")
+    app = replace_once(app, '    loadDetailEpisodes(item);\n  }\n\n  function closeDetail', """    renderDetail(item);
+    loadDetailEpisodes(item);
+    if (window.HongguoCustomUI) window.HongguoCustomUI.detailOpened(item, initialTab);
+  }
+
+  function closeDetail""")
+    app = replace_once(app, '    updateDetailProgress();\n    if (retryFocused', '    updateDetailProgress();\n    if (window.HongguoCustomUI) window.HongguoCustomUI.detailRendered(item);\n    if (retryFocused')
+    app = replace_once(app, "    favorite.querySelector('span').textContent = uiText(saved ? 'ui.favorited' : 'ui.favorite', saved ? '已收藏' : '收藏');", "    favorite.querySelector('span').textContent = saved ? '已加入本机收藏' : '加入本机收藏';")
+    app = replace_once(app, "      ++detailGeneration; currentDetail = next; detailSeriesID = next.series_id; renderDetail(next);", """      ++detailGeneration; currentDetail = next; detailSeriesID = next.series_id; renderDetail(next);
+      if (detailModal.classList.contains('custom-detail-overview')) { updateSeriesRows(); return; }""")
+    app = replace_once(app, '    var id = activePlayback && activePlayback.item.series_id || detailSeriesID;', "    var id = detailModal.classList.contains('custom-detail-overview') ? detailSeriesID : activePlayback && activePlayback.item.series_id || detailSeriesID;")
+    app = replace_once(app, "      row.classList.toggle('is-current', playing || !activePlayback && detailSeriesID === item.series_id);", "      row.classList.toggle('is-current', detailModal.classList.contains('custom-detail-overview') ? detailSeriesID === item.series_id : playing || !activePlayback && detailSeriesID === item.series_id);")
+    app = replace_once(app, "      row.setAttribute('aria-current', playing || !activePlayback && detailSeriesID === item.series_id ? 'true' : 'false');", "      row.setAttribute('aria-current', (detailModal.classList.contains('custom-detail-overview') ? detailSeriesID === item.series_id : playing || !activePlayback && detailSeriesID === item.series_id) ? 'true' : 'false');")
     # Gates run even when the presentation is switched back to upstream UI.
     gates = [
         ('  function startPlayer(item, returnFocus, startOptions) {', '    if (!window.HongguoChildPolicy.allows(item)) { showNotice("请家长加入允许列表"); return; }'),

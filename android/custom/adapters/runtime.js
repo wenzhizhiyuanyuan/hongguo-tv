@@ -184,7 +184,7 @@
           if (command.view !== viewToken()) fail('列表已变化，请刷新后重新选择');
           var selected = childState().enabled && !parentAuthorized(command) ? childState().items.filter(function (item) { return String(item.series_id) === String(command.id); })[0] : findItem(command.id);
           if (!selected || !childAllows(selected)) fail('该作品不在允许列表中');
-          startPlayer(selected, document.activeElement, { cardLaunch: true });
+          startPlayer(selected, document.activeElement, { cardLaunch: true, customDirect: true });
         } else if (['pause', 'resume', 'previous', 'next', 'seek', 'episode', 'speed', 'quality'].indexOf(action) >= 0) {
           requirePlayer(command);
           if (action === 'pause' || action === 'resume') {
@@ -285,7 +285,7 @@
     function returnToDetail() {
       if (completingReturn || !activePlayback || !childAllows(activePlayback.item)) return false;
       saveProgress(true); document.getElementById('hero-video').pause();
-      detailExit = true; openDetail(activePlayback.item, 'episodes', playerReturnFocus);
+      detailExit = true; openDetail(activePlayback.item, 'overview', playerReturnFocus);
       return true;
     }
     function finishDetailReturn() {
@@ -361,11 +361,18 @@
         else if (customScreen === 'feed' && activePlayback && childAllows(activePlayback.item) && !playbackStatus().failed && media.paused) playMedia(media).catch(function () {});
         syncNativePlayerBounds(); return;
       }
+      if (action === 'detailStart') {
+        if (!currentDetail || !childAllows(currentDetail)) return { ok: false };
+        var item = currentDetail, target = detailReturnFocus;
+        resumeFromDetail(); closeDetail(true);
+        if(window.HongguoCustomShell)window.HongguoCustomShell.enterPlayer();
+        startPlayer(item, target, { cardLaunch: true, customDirect: true }); return { ok: true };
+      }
       if (action === 'navigate') navigate(arg);
       else if (action === 'browse' || action === 'search') {
         return dispatch({ action: action === 'browse' ? 'browse' : 'navigate', page: 'search', scope: accountEpoch });
-      } else if (action === 'play') startPlayer(arg, document.activeElement, { cardLaunch: true });
-      else if (action === 'detail') openDetail(arg, 'episodes', document.activeElement);
+      } else if (action === 'play') startPlayer(arg, document.activeElement, { cardLaunch: true, customDirect: true });
+      else if (action === 'detail') openDetail(arg, 'overview', document.activeElement);
       else if (action === 'next' || action === 'previous') switchRecommendation(action === 'next' ? 1 : -1);
       else if (action === 'cinema') toggleCinema();
       else if (action === 'focus') goFocus(arg);

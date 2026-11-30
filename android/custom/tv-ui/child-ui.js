@@ -1,14 +1,15 @@
 /* Independent Android TV child and parent surfaces. ES5 for Android 6. */
 (function () {
   'use strict';
-  var runtime, home, parentButton, modal, body, message, pinDisplay, input;
+  var runtime, modal, body, message, pinDisplay, input, confirmButton, physicalDigits = false;
+  var pendingAdd = null;
   var token = '', stage = '', digits = '', firstPin = '', recovery = '', busy = false, generation = 0, initialized = false, lastSignature = '', returnFocus, wasActive = false;
   function el(tag, cls, text) { var n = document.createElement(tag); n.className = cls || ''; if (text !== undefined) n.textContent = text; return n; }
-  function focus(n) { if (n) { runtime.ui('focus', n); if (n.scrollIntoView && home.contains(n)) n.scrollIntoView(false); } }
+  function focus(n) { if (n) { runtime.ui('focus', n); if (n.scrollIntoView && body && body.contains(n)) n.scrollIntoView(false); } }
   function button(label, fn, cls) { var b = el('button', cls || 'child-action', label); b.type = 'button'; b.setAttribute('data-focus', 'child-control'); b.addEventListener('click', fn); return b; }
   function state() { return runtime.childState(); }
   function notice(text) { if (message) message.textContent = text || ''; }
-  function close() { generation++; busy = false; token = ''; digits = ''; firstPin = ''; recovery = ''; stage = ''; if (modal) { modal.parentNode.removeChild(modal); modal = null; } render(); focus(returnFocus && document.documentElement.contains(returnFocus) && returnFocus.offsetWidth ? returnFocus : state().enabled ? parentButton : window.HongguoCustomShell && window.HongguoCustomShell.activeSidebar()); }
+  function close() { pendingAdd=null; generation++; busy = false; token = ''; digits = ''; firstPin = ''; recovery = ''; stage = ''; if (modal) { modal.parentNode.removeChild(modal); modal = null; } render(); focus(returnFocus && document.documentElement.contains(returnFocus) && returnFocus.offsetWidth ? returnFocus : window.HongguoCustomShell && window.HongguoCustomShell.activeSidebar()); }
   function command(data, done) {
     if (busy) return;
     busy = true; notice('正在处理…'); var ticket = ++generation;
@@ -27,7 +28,7 @@
     body.textContent = ''; body.appendChild(el('h2', '', title)); message = el('p', 'child-message'); message.setAttribute('role', 'status'); body.appendChild(message); input = null; pinDisplay = null;
   }
   function updateDigits() { if (pinDisplay) pinDisplay.textContent = new Array(digits.length + 1).join('●') + new Array(7 - digits.length).join('○'); }
-  function digit(value) { if (busy || digits.length >= 6) return; digits += value; updateDigits(); }
+  function digit(value) { if (busy || digits.length >= 6) return; digits += value; updateDigits(); if(digits.length===6&&confirmButton)focus(confirmButton); }
   function erase() { if (!busy) { digits = digits.slice(0, -1); updateDigits(); } }
   function authenticated(result) {
     token = result.token || result.data && result.data.token || '';
@@ -35,8 +36,19 @@
     digits = ''; firstPin = ''; recovery = '';
     if (code) {
       stage = 'recovery-code'; shell('请保存恢复码'); body.appendChild(el('p', '', '忘记家长密码时，可用此恢复码设置新密码。恢复码仅显示一次，请妥善保存。'));
-      body.appendChild(el('div', 'child-recovery-code', code)); body.appendChild(button('我已保存', manage)); body.appendChild(button('关闭', close)); focus(body.querySelector('button'));
-    } else manage();
+      body.appendChild(el('div', 'child-recovery-code', code)); body.appendChild(button('我已保存', afterAuthentication)); body.appendChild(button('关闭', close)); focus(body.querySelector('button'));
+    } else afterAuthentication();
+  }
+  function afterAuthentication() {
+    if(!pendingAdd){manage();return;}
+    command({action:'childAdd',token:token,item:pendingAdd},function(){
+      pendingAdd=null;stage='added';shell('已加入儿童单');body.appendChild(button('完成',close));focus(body.querySelector('button'));
+    });
+  }
+  function openAdd(item) {
+    if(!initialized||modal||!state().enabled||!item||!item.series_id)return;
+    openParent();
+    pendingAdd={series_id:String(item.series_id),title:item.title||'未命名剧集',cover:item.cover_fallback||item.cover||'',episode_count:Number(item.episode_count)||0,content_type:String(item.content_type||'')};
   }
   function submit() {
     if (busy) return;
@@ -51,7 +63,7 @@
     } else command({ action: 'childAuth', pin: value }, authenticated);
   }
   function keypad(next) {
-    stage = next; digits = '';
+    stage = next; digits = ''; physicalDigits=false;
     var confirm = /-confirm$/.test(next);
     shell(confirm ? '再次输入密码' : next === 'auth' ? '输入家长密码' : '设置 6 位家长密码');
     body.appendChild(el('p', '', confirm ? '请再次输入相同密码以确认' : '使用数字键或遥控器选择数字'));
@@ -60,7 +72,7 @@
     for (var i = 1; i <= 9; i++) (function (v) { grid.appendChild(button(String(v), function () { digit(String(v)); })); }(i));
     grid.appendChild(el('span')); grid.appendChild(button('0', function () { digit('0'); }));
     var del = button('', erase); del.setAttribute('aria-label', '删除一位'); del.innerHTML = '<svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 2h16v18H10L2 11zM13 7l8 8m0-8-8 8" fill="none" stroke="currentColor" stroke-width="2"/></svg>'; grid.appendChild(del); body.appendChild(grid);
-    var row = el('div', 'child-actions'); row.appendChild(button('确认', submit)); row.appendChild(button('取消', close)); body.appendChild(row);
+    var row = el('div', 'child-actions'); confirmButton=button('确认',submit);row.appendChild(confirmButton); row.appendChild(button('取消', close)); body.appendChild(row);
     if (next === 'auth') { body.appendChild(button('忘记密码 / 恢复码', recover)); var locked = Number(state().lockedUntil || 0); if (locked > Date.now()) notice('尝试过多，请稍后重试，或使用恢复码'); }
     focus(grid.querySelector('button'));
   }
@@ -97,37 +109,17 @@
     returnFocus = document.activeElement; token = ''; generation++;
     modal = el('div', 'child-parent-overlay'); modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true'); modal.setAttribute('aria-label', '家长管理'); body = el('section', 'child-parent-panel'); modal.appendChild(body); document.body.appendChild(modal); keypad(state().configured ? 'auth' : 'setup');
   }
-  function byTitle(a, b) { return String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN', { numeric: true, sensitivity: 'base' }) || String(a.series_id).localeCompare(String(b.series_id)); }
-  function shelf(label, items, play) {
-    home.appendChild(el('h2', '', label)); var grid = el('div', 'child-grid');
-    for (var i = 0; i < items.length; i++) (function (item) {
-      var card = button('', function () { runtime.ui(play ? 'play' : 'detail', item); render(); }, 'child-card'); card.setAttribute('data-child-series', item.series_id); card.setAttribute('data-child-kind', play ? 'history' : 'allowed'); var img = el('img'); img.alt = ''; runtime.cover(img, item); card.appendChild(img); card.appendChild(el('span', '', item.title || '未命名剧集')); if (play && item.resume) card.appendChild(el('span', '', '第 ' + (item.resume.episode || 1) + ' 集 · ' + Math.floor((item.resume.position || 0) / 60) + ' 分钟')); grid.appendChild(card);
-    }(items[i]));
-    if (!items.length) grid.appendChild(el('p', 'child-empty', play ? '还没有观看记录' : '还没有可看的剧集，请家长通过手机遥控添加'));
-    home.appendChild(grid);
-  }
+  function byTitle(a,b) { return String(a.title||'').localeCompare(String(b.title||''),'zh-CN',{numeric:true,sensitivity:'base'}); }
   function render() {
-    if (!initialized) return;
-    var s = state(), p = runtime.presentation(), active = !!s.enabled && p.page !== 'player' && !p.detail;
-    document.documentElement.classList.toggle('custom-child-enabled', !!s.enabled); document.documentElement.classList.toggle('custom-child-home', active);
-    home.style.display = active ? 'block' : 'none'; parentButton.style.display = active ? 'block' : 'none';
-    var entering = active && !wasActive; wasActive = active;
-    if (!active) return;
-    var allowed = (s.items || []).slice().sort(byTitle), ids = {}, history = [], i;
-    for (i = 0; i < allowed.length; i++) ids[String(allowed[i].series_id)] = true;
-    var rows = p.history || []; for (i = 0; i < rows.length; i++) if (ids[String(rows[i].series_id || rows[i].id)]) history.push(rows[i]);
-    var signature = JSON.stringify([allowed, history, s.error]); if (signature === lastSignature) { if (entering && !modal) focus(home.querySelector('button') || parentButton); return; } lastSignature = signature;
-    var oldFocus = document.activeElement, focusedID = oldFocus && oldFocus.getAttribute('data-child-series'), focusedKind = oldFocus && oldFocus.getAttribute('data-child-kind');
-    var hadFocus = home.contains(document.activeElement); home.textContent = '';
-    if (s.error) home.appendChild(el('p', 'child-message', s.error)); shelf('继续观看', history, true); shelf('允许列表', allowed, false);
-    home.appendChild(button('手机遥控 / 扫码连接', function () { if (window.HongguoCustomHost) window.HongguoCustomHost.showPairing(); }));
-    if ((hadFocus || entering) && !modal) { var restored = null; Array.prototype.forEach.call(home.querySelectorAll('[data-child-series]'), function(n) { if(n.getAttribute('data-child-series') === focusedID && n.getAttribute('data-child-kind') === focusedKind) restored=n; }); focus(restored || home.querySelector('button') || parentButton); }
+    if(!initialized)return;
+    document.documentElement.classList.toggle('custom-child-enabled',!!state().enabled);
+    var add=document.getElementById('custom-detail-child');if(add)add.hidden=!state().enabled;
   }
   function move(key, container) {
-    var nodes = Array.prototype.slice.call(container.querySelectorAll('button,input')); if (container === home) nodes.push(parentButton); var current = document.activeElement, r = current && current.getBoundingClientRect(), best = null, score = Infinity;
+    var nodes = Array.prototype.slice.call(container.querySelectorAll('button,input')); var current = document.activeElement, r = current && current.getBoundingClientRect(), best = null, score = Infinity;
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i]; if (n === current || !n.offsetWidth) continue; var q = n.getBoundingClientRect();
-      if (!r || !container.contains(current) && !(container === home && current === parentButton)) { best = n; break; }
+      if (!r || !container.contains(current)) { best = n; break; }
       var dx = q.left + q.width / 2 - r.left - r.width / 2, dy = q.top + q.height / 2 - r.top - r.height / 2;
       var primary = key === 'ArrowLeft' ? -dx : key === 'ArrowRight' ? dx : key === 'ArrowUp' ? -dy : dy;
       var cross = key === 'ArrowLeft' || key === 'ArrowRight' ? Math.abs(dy) : Math.abs(dx);
@@ -141,21 +133,17 @@
       if (key === 'Escape' || key === 'Back' || key === 'BrowserBack') { if (!repeat) close(); return true; }
       if (repeat) return true;
       if (key === 'Backspace' || key === 'Delete' || key === 'DEL') { if (stage === 'recover') { if (document.activeElement === input) return false; if (!busy) input.value = input.value.slice(0, -1); return true; } erase(); return true; }
-      if (/^\d$/.test(key) && pinDisplay) { digit(key); return true; }
-      if (/^Arrow/.test(key)) { move(key, body); return true; }
-      if (key === 'Enter' || key === ' ' || key === 'OK') { var n = document.activeElement; if (n && body.contains(n) && n.tagName === 'BUTTON') n.click(); return true; }
+      if (/^\d$/.test(key) && pinDisplay) { physicalDigits=true;digit(key); return true; }
+      if (/^Arrow/.test(key)) { physicalDigits=false;move(key, body); return true; }
+      if (key === 'Enter' || key === ' ' || key === 'OK') { if(pinDisplay&&physicalDigits){submit();return true;}var n = document.activeElement; if (n && body.contains(n) && n.tagName === 'BUTTON') n.click(); return true; }
       return stage === 'recover' && document.activeElement === input ? false : true;
     }
-    if (!document.documentElement.classList.contains('custom-child-home')) return false;
-    if (/^Arrow/.test(key)) { move(key, home); return true; }
-    if (key === 'Enter' || key === ' ' || key === 'OK') { if (!repeat && document.activeElement && (home.contains(document.activeElement) || document.activeElement === parentButton)) document.activeElement.click(); return true; }
-    return true;
+    return false;
   }
-  function beforeBack() { if (modal) { close(); return true; } if (initialized && state().enabled && document.documentElement.classList.contains('custom-child-home')) { focus(parentButton); return true; } return false; }
+  function beforeBack() { if (modal) { close(); return true; } return false; }
   function init() {
     if (initialized) return; runtime = window.HongguoCustomRuntime; if (!runtime || !runtime.childState) return; initialized = true;
-    home = el('main', 'child-home'); home.setAttribute('aria-label', '儿童乐园'); document.body.appendChild(home); parentButton = button('⚙ 设置', openSettings, 'child-parent-button'); document.body.appendChild(parentButton);
     if (runtime.subscribe) runtime.subscribe(render); render();
   }
-  window.HongguoChildUI = { init: init, render: render, openParent: openParent, beforeKey: beforeKey, beforeBack: beforeBack };
+  window.HongguoChildUI = { init: init, render: render, openParent: openParent, openAdd: openAdd, beforeKey: beforeKey, beforeBack: beforeBack };
 }());

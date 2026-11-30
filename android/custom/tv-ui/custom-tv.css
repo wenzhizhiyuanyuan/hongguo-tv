@@ -218,3 +218,28 @@ html.custom-menu-open .playback-controls { visibility: hidden; }
 
 /* Season discovery remains upstream; custom playback has one details entry. */
 html.hongguo-custom-tv [data-action="seasons"],html.hongguo-custom-tv #player-menu-seasons{display:none!important}
+/* Catalog detail is a full page; playback's episode drawer stays compact. */
+.custom-detail-actions { display:none; }
+html.hongguo-custom-tv .custom-detail-overview { display:flex;padding:0;background:#111317;z-index:60; }
+html.hongguo-custom-tv .custom-detail-overview .detail-dialog { width:100%;max-width:none;height:100%;max-height:100%;border:0;border-radius:0;overflow-y:auto;touch-action:pan-y; }
+.custom-detail-overview .detail-header { padding:24px 32px;align-items:flex-start; }
+.custom-detail-overview .detail-cover { width:136px;height:190px;flex-basis:136px;margin-right:20px; }
+.custom-detail-overview .detail-title-row { display:block; }
+.custom-detail-overview .detail-header-actions { display:none; }
+.custom-detail-overview #detail-title { white-space:normal;font-size:25px; }
+.custom-detail-overview .detail-intro { display:block;-webkit-line-clamp:unset;max-height:76px;overflow-y:auto;line-height:1.6;touch-action:pan-y; }
+.custom-detail-overview .custom-detail-actions { display:flex;flex-wrap:wrap;margin-top:14px; }
+.custom-detail-actions button { min-height:42px;margin:0 10px 8px 0;padding:10px 16px;border-radius:8px;background:#333b48;color:white;font-size:15px;border:0; }
+.custom-detail-actions .custom-detail-start { background:#dc4525; }
+.custom-detail-actions button:focus,.custom-detail-actions button.is-focused { outline:2px solid #fff;outline-offset:2px; }
+.custom-detail-overview #detail-tab-reviews,.custom-detail-overview #detail-tab-related { display:none; }
+.custom-detail-overview .detail-episodes { height:auto;max-height:none;min-height:140px;overflow:visible; }
+.custom-detail-overview .detail-series-panel { min-height:180px;flex:1 0 220px; }
+.custom-detail-overview .detail-tabs { padding-left:32px; }
+@media(max-height:440px){.custom-detail-overview .detail-header{padding:14px 20px;}.custom-detail-overview .detail-cover{width:100px;height:140px;flex-basis:100px;margin-right:12px;}.custom-detail-overview .detail-intro{max-height:48px;}.custom-detail-overview #detail-title{font-size:21px;}}
+.custom-episode-groups { flex-wrap:nowrap;overflow-x:auto;touch-action:pan-x; }
+.custom-episode-group { flex:0 0 auto; }
+.custom-detail-intro-toggle { display:none; }
+.custom-detail-overview .custom-detail-intro-toggle:not([hidden]) { display:block;margin-top:6px;padding:3px 0;background:transparent;color:#f8a18e;font-size:13px; }
+.custom-detail-overview .detail-intro { display:-webkit-box;-webkit-line-clamp:3;max-height:4.8em;overflow:hidden; }
+.custom-detail-expanded .detail-intro { display:block;-webkit-line-clamp:unset;max-height:none; }

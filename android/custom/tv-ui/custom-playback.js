@@ -5,18 +5,18 @@
  */
 (function () {
   'use strict';
-  var runtime, root, hud, title, line, progress, clock, persistent, seekHint, errors;
+  var runtime, root, hud, title, line, progress, clock, persistent, seekHint, errors, feedTop, feedBottom;
   var modal = null, restoreFocus = null, initialized = false, modalStack = [], externalReturn = null;
   var wasPlayingPage=false, shownUntil = 0, latest = null, lastIdentity = '', seekTarget = null, seekTimer = null, seekRepeats = 0;
   var deadline = 0, episodesLeft = 0, sleepStopped = false;
   var key = 'hongguo.android.custom.playback.v1';
-  var prefs = { frame: 'fit', rotation: 0, alwaysProgress: false, clock: 1, autoNext: true, seasonAutoplay: false };
+  var prefs = { frame: 'fit', rotation: 0, alwaysProgress: false, clock: 1, autoNext: true, seasonAutoplay: false, recommendation: false };
   var frames = [['fit', '完整画面'], ['zoom', '等比铺满'], ['fill', '拉伸铺满']];
   function el(tag, cls, content) { var n = document.createElement(tag); n.className = cls || ''; if (content !== undefined) n.textContent = content; return n; }
   function btn(label, action, cls) { var n = el('button', cls || 'custom-playback-choice', label); n.type = 'button'; n.setAttribute('data-focus', 'custom-player-' + label); n.onclick = action; return n; }
   function focus(n) { if (n) { n.focus(); if (modal && modal.contains(n) && n.scrollIntoView) n.scrollIntoView(false); } }
   function save() { try { var value=JSON.stringify(prefs), bridge=window.HongguoNativePlayer; if(bridge&&bridge.setCustomViewingPreferences&&!bridge.setCustomViewingPreferences(value))showNotice('播放偏好保存失败'); window.localStorage.setItem(key,value); } catch (ignored) { showNotice('播放偏好保存失败'); } }
-  function read() { try { var bridge=window.HongguoNativePlayer; var stored=bridge&&bridge.customViewingPreferences?bridge.customViewingPreferences():null; var p = JSON.parse(stored&&stored!=='{}'?stored:(window.localStorage.getItem(key) || '{}')); if (['fit','zoom','fill'].indexOf(p.frame) >= 0) prefs.frame = p.frame; if ([0,90,180,270].indexOf(p.rotation) >= 0) prefs.rotation = p.rotation; if ([0,1,2].indexOf(p.clock) >= 0) prefs.clock = p.clock; ['alwaysProgress','autoNext','seasonAutoplay'].forEach(function (k) { if (typeof p[k] === 'boolean') prefs[k] = p[k]; }); } catch (ignored) {} }
+  function read() { try { var bridge=window.HongguoNativePlayer; var stored=bridge&&bridge.customViewingPreferences?bridge.customViewingPreferences():null; var p = JSON.parse(stored&&stored!=='{}'?stored:(window.localStorage.getItem(key) || '{}')); if (['fit','zoom','fill'].indexOf(p.frame) >= 0) prefs.frame = p.frame; if ([0,90,180,270].indexOf(p.rotation) >= 0) prefs.rotation = p.rotation; if ([0,1,2].indexOf(p.clock) >= 0) prefs.clock = p.clock; ['alwaysProgress','autoNext','seasonAutoplay','recommendation'].forEach(function (k) { if (typeof p[k] === 'boolean') prefs[k] = p[k]; }); } catch (ignored) {} }
   function showNotice(message) { var n = el('div','custom-player-notice',message); document.body.appendChild(n); window.setTimeout(function () { if (n.parentNode) n.parentNode.removeChild(n); },3500); }
   function state() { return runtime.snapshot(); }
   function isFeed() { return document.documentElement.getAttribute('data-custom-screen') === 'feed'; }
@@ -126,9 +126,60 @@
     kind=kind||'detail';if(!externalReturn||externalReturn.kind!==kind)return false;
     var expected=externalReturn;externalReturn=null;var current=state();
     if(!isPlayback(current)||current.seriesId!==expected.series||current.episode!==expected.episode)return false;
-    if(!expected.node)return false;
+    if(!expected.node){focus(expected.focus);showHud();return true;}
     modal=expected.node;modalStack=expected.stack;restoreFocus=expected.restore;document.body.appendChild(modal);
     document.documentElement.classList.add('custom-menu-open');document.documentElement.classList.toggle('custom-player-menu-open',modal.classList.contains('custom-player-menu-overlay'));refreshPanel();focus(expected.focus);showHud();return true;
+  }
+  function feedCenter() { return document.getElementById('hero-feed-focus'); }
+  function buildFeedControls() {
+    feedTop=el('div','custom-feed-top');feedTop.setAttribute('role','toolbar');feedTop.setAttribute('aria-label','推荐顶部操作');
+    feedBottom=el('div','custom-feed-bottom');feedBottom.setAttribute('role','toolbar');feedBottom.setAttribute('aria-label','推荐底部操作');
+    function add(parent,label,name,fn){var b=btn(label,fn,'custom-feed-action');b.setAttribute('data-feed-action',name);parent.appendChild(b);return b;}
+    add(feedTop,'全屏播放','fullscreen',function(){ui('cinema');tick();if(window.HongguoNativePlaybackAdapter)window.HongguoNativePlaybackAdapter.syncBounds();});
+    add(feedTop,'解码方式','decoder',function(){openChoice('decoder');});
+    add(feedTop,'清晰度','quality',function(){openChoice('quality');});
+    add(feedBottom,'暂停','transport',function(){var s=state();if(s.errorPlayback)ui('retry');else command(s.playing?'pause':'resume');showHud();});
+    add(feedBottom,'选集','episodes',function(){openExternalPanel('detail',function(){return command('panel','episodes');});});
+    add(feedBottom,'设置','settings',openSettings);
+    add(feedBottom,'倍速','speed',function(){openChoice('speed');});
+    add(feedBottom,'上一部','previous',function(){ui('previous');focus(feedCenter());});
+    add(feedBottom,'下一部','next',function(){ui('next');focus(feedCenter());});
+    root.appendChild(feedTop);root.appendChild(feedBottom);
+  }
+  function feedKey(code,repeat) {
+    var active=document.activeElement, center=feedCenter(), right=document.querySelector('.right-actions');
+    var bar=feedTop.contains(active)?feedTop:feedBottom.contains(active)?feedBottom:right&&right.contains(active)?right:null;
+    if(code==='ContextMenu'){openMenu(false);return true;}
+    if(code==='Escape'||code==='Backspace'){
+      if(active!==center){focus(center);return true;}
+      if(runtime.presentation().cinema){ui('cinema');tick();if(window.HongguoNativePlaybackAdapter)window.HongguoNativePlaybackAdapter.syncBounds();focus(center);return true;}
+      var nav=window.HongguoCustomShell&&window.HongguoCustomShell.activeSidebar();focus(nav);return true;
+    }
+    if(code==='Enter'){if(!repeat){if(bar)active.click();else{command(state().playing?'pause':'resume');showHud();}}return true;}
+    if(!/^Arrow/.test(code))return false;
+    if(!bar){
+      if(code==='ArrowUp')focus(feedTop.querySelector('button'));
+      else if(code==='ArrowDown')focus(feedBottom.querySelector('button'));
+      else if(code==='ArrowRight'&&right)focus(Array.prototype.slice.call(right.querySelectorAll('button')).filter(function(n){return !n.disabled&&n.getClientRects().length;})[0]);
+      else if(code==='ArrowLeft')focus(window.HongguoCustomShell.activeSidebar());
+    }else{
+      var buttons=Array.prototype.slice.call(bar.querySelectorAll('button')).filter(function(n){return !n.disabled&&n.getClientRects().length;}),index=buttons.indexOf(active);
+      if(bar===right){if(code==='ArrowLeft')focus(center);else if(code==='ArrowUp')focus(buttons[Math.max(0,index-1)]);else if(code==='ArrowDown')focus(buttons[Math.min(buttons.length-1,index+1)]);}
+      else if(code==='ArrowLeft')focus(buttons[Math.max(0,index-1)]);
+      else if(code==='ArrowRight')focus(buttons[Math.min(buttons.length-1,index+1)]);
+      else if(bar===feedTop&&code==='ArrowDown'||bar===feedBottom&&code==='ArrowUp')focus(center);
+    }
+    showHud();return true;
+  }
+  function installTouch() {
+    // Keep browser scrolling native. Only the video stage handles tap-to-open.
+    document.addEventListener('click',function(event){
+      if(!isPlayback(state())||runtime.presentation().overlay||document.querySelector('.custom-overlay'))return;
+      var target=event.target;
+      if(target.id!=='hero-feed-focus'&&!target.classList.contains('hero-media')&&target.id!=='hero-video')return;
+      event.preventDefault();event.stopImmediatePropagation();focus(feedCenter());
+      if(isFeed()){command(state().playing?'pause':'resume');showHud();}else openMenu(false);
+    },true);
   }
   function stopSleep() { deadline=0;episodesLeft=0;sleepStopped=true;if(latest&&latest.active)command('pause');showHud();showNotice('定时停止已生效 · 按播放可继续'); }
   function beforeEpisodeEnd() { if(episodesLeft>0&&--episodesLeft===0){stopSleep();return true;}return false; }
@@ -137,13 +188,17 @@
     document.documentElement.classList.toggle('custom-reference-player',playingPage);document.documentElement.classList.toggle('custom-reference-feed',playingPage&&isFeed());root.style.display=playingPage?'':'none';
     if(playingPage!==wasPlayingPage){wasPlayingPage=playingPage;window.requestAnimationFrame(function(){ui('layout');});}
     if(deadline&&Date.now()>=deadline)stopSleep();
-    if(!playingPage){externalReturn=null;if(modal&&modal.classList.contains('custom-player-menu-overlay'))closeModal();return;}
+    if(!playingPage){document.documentElement.classList.remove('custom-feed-cinema');externalReturn=null;if(modal&&modal.classList.contains('custom-player-menu-overlay'))closeModal();return;}
     var identity=latest.seriesId+':'+latest.episode;if(identity!==lastIdentity){lastIdentity=identity;shownUntil=Date.now()+4500;applyPresentation();}
     var foreign=runtime.presentation().overlay&&!modal;
+    var feed=isFeed(), cinema=feed&&runtime.presentation().cinema;
+    document.documentElement.classList.toggle('custom-feed-cinema',!!cinema);
+    feedTop.style.display=feed&&!foreign&&!modal?'':'none';feedBottom.style.display=feed&&!foreign&&!modal?'':'none';
+    if(feed){feedTop.querySelector('[data-feed-action=fullscreen]').textContent=cinema?'退出全屏':'全屏播放';feedBottom.querySelector('[data-feed-action=transport]').textContent=latest.playing?'暂停':'播放';}
     var visible=!foreign&&(!!modal||Date.now()<shownUntil||!latest.playing||latest.errorPlayback||latest.buffering);
-    hud.style.display=visible?'':'none';
+    hud.style.display=visible&&(!feed||latest.errorPlayback||latest.buffering)?'':'none';
     title.textContent=latest.title+'  ·  第 '+latest.episode+' 集';
-    root.querySelector('.custom-reference-help').textContent=(isFeed()?'观看时 ↑ 上一部  ↓ 下一部':'观看时 ↑ 上一集  ↓ 下一集')+'  ← → 快退/快进\n确认 暂停/继续并打开菜单 · 菜单键 打开菜单';
+    root.querySelector('.custom-reference-help').textContent=(isFeed()?'↑ 顶部操作  ↓ 底部操作  → 右侧操作':'观看时 ↑ 上一集  ↓ 下一集')+'  ← → 快退/快进\n确认 暂停/继续并打开菜单 · 菜单键 打开菜单';
     var status=sleepStopped?'定时停止已生效 · 观看位置已保存 · 按播放可继续':latest.status||(latest.buffering?'缓冲中':latest.playing?'正在播放':'已暂停');
     line.textContent=status+'  ·  '+time(seekTarget===null?latest.position:seekTarget)+' / '+time(latest.duration)+'  ·  '+(latest.quality||'自动')+'  ·  '+latest.speed+'×'+(deadline||episodesLeft?'  ·  定时 '+sleepLabel():'');
     var ratio=latest.duration>0?Math.max(0,Math.min(100,latest.position/latest.duration*100)):0;progress.style.width=ratio+'%';persistent.firstChild.style.width=ratio+'%';persistent.style.display=prefs.alwaysProgress&&!visible&&!foreign?'':'none';
@@ -162,6 +217,7 @@
       if(code==='ArrowLeft'||code==='ArrowUp')focus(nodes[Math.max(0,at-1)]);else if(code==='ArrowRight'||code==='ArrowDown'||code==='Tab')focus(nodes[Math.min(nodes.length-1,at+1)]);else if(code==='Enter'&&!repeat&&nodes[at])nodes[at].click();return true;}
     var s=state();if(!isPlayback(s)||runtime.presentation().overlay||document.querySelector('.custom-overlay'))return false;
     if(isFeed()&&document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.sidebar'))return false;
+    if(isFeed())return feedKey(code,repeat);
     if(errors.contains(document.activeElement)&&code==='Enter'){if(!repeat)document.activeElement.click();return true;}
     if(code==='ContextMenu'){openMenu(false);return true;}
     if(code==='Enter'){if(!repeat){if(s.errorPlayback){openMenu(false);return true;}sleepStopped=false;command(s.playing?'pause':'resume');openMenu(false);}return true;}
@@ -178,7 +234,7 @@
     root=el('div','custom-reference-hud-root');hud=el('section','custom-reference-hud');title=el('h2');line=el('p','custom-reference-status');var bar=el('div','custom-reference-track');progress=el('i');bar.appendChild(progress);hud.appendChild(title);hud.appendChild(line);hud.appendChild(bar);
     hud.appendChild(el('p','custom-reference-help','观看时 ↑ 上一集  ↓ 下一集  ← → 快退/快进\n确认 暂停/继续并打开菜单 · 菜单键 打开菜单'));
     errors=el('div','custom-reference-errors');errors.appendChild(btn('重试播放',function(){ui('retry');}));errors.appendChild(btn('切换解码方式',function(){openChoice('decoder');}));errors.appendChild(btn('播放信息',playbackInfo));errors.appendChild(btn('返回选集',function(){command('panel','episodes');}));hud.appendChild(errors);
-    root.appendChild(hud);clock=el('time','custom-reference-clock');root.appendChild(clock);persistent=el('div','custom-reference-persistent');persistent.appendChild(el('i'));root.appendChild(persistent);seekHint=el('div','custom-reference-seek');seekHint.style.display='none';root.appendChild(seekHint);document.body.appendChild(root);window.setInterval(tick,500);tick();
+    root.appendChild(hud);clock=el('time','custom-reference-clock');root.appendChild(clock);persistent=el('div','custom-reference-persistent');persistent.appendChild(el('i'));root.appendChild(persistent);seekHint=el('div','custom-reference-seek');seekHint.style.display='none';root.appendChild(seekHint);document.body.appendChild(root);buildFeedControls();installTouch();window.setInterval(tick,500);tick();
   }
-  window.HongguoCustomPlayback={init:init,beforeKey:beforeKey,beforeBack:beforeBack,externalPanelClosed:externalPanelClosed,cancelExternalReturn:function(){externalReturn=null;},openMenu:openMenu,openSettings:openSettings,openChoice:openChoice,preferences:function(){return prefs;},setPreference:function(k,v){if((k==='autoNext'||k==='seasonAutoplay'||k==='alwaysProgress')&&typeof v==='boolean'){prefs[k]=v;save();}},beforeEpisodeEnd:beforeEpisodeEnd,allowAutoNext:function(){return prefs.autoNext;},allowNextSeason:function(){return prefs.autoNext&&prefs.seasonAutoplay;}};
+  window.HongguoCustomPlayback={init:init,beforeKey:beforeKey,beforeBack:beforeBack,externalPanelClosed:externalPanelClosed,cancelExternalReturn:function(){externalReturn=null;},openMenu:openMenu,openSettings:openSettings,openChoice:openChoice,preferences:function(){if(!initialized)read();return prefs;},setPreference:function(k,v){if((k==='autoNext'||k==='seasonAutoplay'||k==='alwaysProgress'||k==='recommendation')&&typeof v==='boolean'){prefs[k]=v;save();}},beforeEpisodeEnd:beforeEpisodeEnd,allowAutoNext:function(){return prefs.autoNext;},allowNextSeason:function(){return prefs.autoNext&&prefs.seasonAutoplay;}};
 })();

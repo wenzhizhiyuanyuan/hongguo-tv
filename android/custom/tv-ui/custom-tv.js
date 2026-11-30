@@ -12,7 +12,7 @@
   var themeId = 'dark';
   var themeKey = 'hongguo.android.custom.ui.theme.v1';
   var themes = [['dark', '经典黑'], ['light', '纯净白'], ['sand', '暖米色'], ['forest', '森林绿'], ['ocean', '深海蓝']];
-  var episodeState = null;
+  var episodeState = null, detailItem = null, detailStart, detailChild, detailIntro;
   function button(label, name, action) {
     var node = document.createElement('button');
     node.type = 'button'; node.className = name; node.textContent = label;
@@ -181,6 +181,59 @@
       }
     }
   }
+  function shouldOpenDetail(item, origin, options) {
+    if(!initialized || !item || item.__explicitEpisode || options&&options.customDirect)return false;
+    var runtime=window.HongguoCustomRuntime, page=runtime.snapshot().page;
+    if(page==='history'||origin&&origin.closest&&origin.closest('[data-child-kind="history"], [data-focus^="custom-history-"], .watching-return'))return false;
+    if(document.documentElement.getAttribute('data-custom-screen')==='feed'&&origin&&(origin.id==='hero-feed-focus'||origin.id==='hero-video'))return false;
+    return true;
+  }
+  function detailControls() {
+    if(detailStart)return;
+    var actions=document.createElement('div');actions.className='custom-detail-actions';
+    detailStart=button('开始观看','custom-detail-action custom-detail-start',function(){window.HongguoCustomRuntime.ui('detailStart');});detailStart.id='custom-detail-start';detailStart.setAttribute('data-focus','custom-detail-start');actions.appendChild(detailStart);
+    var favorite=document.getElementById('detail-favorite');actions.appendChild(favorite);
+    detailChild=button('加入儿童单','custom-detail-action',function(){if(detailItem&&window.HongguoChildUI)window.HongguoChildUI.openAdd(detailItem);});detailChild.id='custom-detail-child';detailChild.setAttribute('data-focus','custom-detail-child');actions.appendChild(detailChild);
+    detailIntro=button('展开简介','custom-detail-intro-toggle',function(){var expanded=document.getElementById('detail-modal').classList.toggle('custom-detail-expanded');detailIntro.textContent=expanded?'收起简介':'展开简介';});detailIntro.id='custom-detail-intro-toggle';detailIntro.setAttribute('data-focus','custom-detail-intro-toggle');
+    document.querySelector('.detail-heading-copy').appendChild(detailIntro);
+    document.querySelector('.detail-heading-copy').appendChild(actions);
+  }
+  function detailOpened(item, tab) {
+    detailControls();detailItem=item;
+    document.getElementById('detail-modal').classList.remove('custom-detail-expanded');detailIntro.textContent='展开简介';
+    var dialog=document.getElementById('detail-modal'),overview=tab==='overview';dialog.classList.toggle('custom-detail-overview',overview);
+    var favorite=document.getElementById('detail-favorite');
+    (overview?document.querySelector('.custom-detail-actions'):document.querySelector('.detail-header-actions')).appendChild(favorite);
+    if(overview){document.querySelector('.custom-detail-actions').insertBefore(favorite,detailChild);dialog.classList.remove('is-playback-drawer');focus(detailStart);}
+  }
+  function detailRendered(item) {
+    detailControls();detailItem=item;
+    detailStart.setAttribute('aria-disabled',item.episodes&&item.episodes.length?'false':'true');
+    detailChild.hidden=!window.HongguoCustomRuntime.childState().enabled;detailChild.disabled=!item.series_id;detailIntro.hidden=!item.intro||item.intro.length<90;
+  }
+  function detailKeys(key,repeat,active) {
+    var dialog=document.getElementById('detail-modal');
+    if(!dialog||dialog.classList.contains('is-hidden')||!dialog.contains(active))return false;
+    if(active.classList.contains('series-row')){
+      var rows=Array.prototype.slice.call(document.querySelectorAll('#detail-series-list .series-row')),at=rows.indexOf(active);
+      if(key==='ArrowUp'||key==='ArrowDown'){var next=rows[Math.max(0,Math.min(rows.length-1,at+(key==='ArrowUp'?-1:1)))];focus(next);if(next)next.scrollIntoView(false);return true;}
+      if(key==='ArrowLeft'){document.getElementById('detail-tab-episodes').click();focus(document.querySelector('.custom-episode-group.is-selected')||document.getElementById('detail-tab-episodes'));return true;}
+    }
+    if(!dialog.classList.contains('custom-detail-overview'))return false;
+    var actions=Array.prototype.slice.call(dialog.querySelectorAll('.custom-detail-actions button')).filter(function(n){return !n.hidden&&!n.disabled;}),pos=actions.indexOf(active);
+    if(pos>=0){
+      if(key==='ArrowLeft'||key==='ArrowRight'){focus(actions[Math.max(0,Math.min(actions.length-1,pos+(key==='ArrowLeft'?-1:1)))]);return true;}
+      if(key==='ArrowDown'){focus(document.querySelector('.detail-tab.is-active'));return true;}
+      if(key==='ArrowUp'){if(!detailIntro.hidden)focus(detailIntro);return true;}
+      if(key==='Enter'){if(!repeat)active.click();return true;}
+    }
+    if(active===detailIntro){if(key==='ArrowDown'){focus(detailStart);return true;}if(key==='Enter'){if(!repeat)active.click();return true;}}
+    if(active.classList.contains('detail-tab')){
+      if(key==='ArrowUp'){focus(detailStart);return true;}
+      if(key==='ArrowLeft'||key==='ArrowRight'){var next=document.getElementById(key==='ArrowLeft'?'detail-tab-episodes':'detail-tab-series');if(next&&next.getClientRects().length){next.click();focus(next);}return true;}
+    }
+    return false;
+  }
   function renderEpisodes(nodes, item, onSelect, currentEpisode) {
     if (!initialized) return false;
     if (!nodes || !nodes.episodes) return false;
@@ -239,6 +292,7 @@
       if (repeat) return true;
       if (openMenu(true)) return true;
     }
+    if (detailKeys(key, repeat, active)) return true;
     if (episodeState && episodeState.root.contains(active)) {
       var inGrid = episodeState.grid.contains(active);
       var buttons = (inGrid ? episodeState.grid : episodeState.tabs).querySelectorAll('button');
@@ -255,5 +309,5 @@
     }
     return false;
   }
-  window.HongguoCustomUI = { init: init, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: function () { return closeDrawer() || !!(window.HongguoCustomPlayback && window.HongguoCustomPlayback.beforeBack()); }, openMenu: openMenu, openAppearance: openAppearance, openDecoderSettings: openDecoderSettings };
+  window.HongguoCustomUI = { init: init, shouldOpenDetail: shouldOpenDetail, detailOpened: detailOpened, detailRendered: detailRendered, renderEpisodes: renderEpisodes, beforeKey: beforeKey, beforeBack: function () { return closeDrawer() || !!(window.HongguoCustomPlayback && window.HongguoCustomPlayback.beforeBack()); }, openMenu: openMenu, openAppearance: openAppearance, openDecoderSettings: openDecoderSettings };
 })();

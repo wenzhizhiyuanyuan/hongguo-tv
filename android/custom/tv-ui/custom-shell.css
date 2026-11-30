@@ -6,6 +6,9 @@ html.custom-shell-enabled .sidebar > .watching-return-wrap { display: none !impo
 /* Keep the rail in its own compositing layer above native video. Without it,
    Android WebView can leave lower sidebar tiles black after feed playback. */
 html.custom-shell-enabled .app-shell .sidebar { flex: 0 0 144px; padding: 0 12px; overflow: hidden; -webkit-transform: translateZ(0); transform: translateZ(0); }
+/* Phone landscape viewports can be smaller than the upstream 960x540 minimum.
+   Keep the video stage inside the viewport so native playback accepts its bounds. */
+html.custom-shell-enabled .app-shell { min-width: 0; min-height: 0; }
 html.custom-shell-enabled .app-shell .main-surface { width: calc(100% - 144px); }
 html.custom-shell-enabled .custom-shell-rail { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px 0 16px; }
 .custom-shell-brand { display: flex; flex-direction: column; align-items: center; margin-bottom: 26px; }
@@ -264,3 +267,14 @@ html.custom-shell-enabled .search-results > .list-empty,
 html.custom-shell-enabled .rank-list > .list-empty,
 html.custom-shell-enabled .new-grid > .list-empty,
 html.custom-shell-enabled .follow-grid > .list-empty { padding:12px 0; text-align:left; }
+/* Scrollable touch surfaces retain the same remote focus navigation. */
+html.custom-shell-enabled .custom-shell-rail { overflow-y:auto;overflow-x:hidden;min-height:0;touch-action:pan-y;-webkit-overflow-scrolling:touch; }
+.custom-shell-brand { flex-shrink:0; }
+.custom-shell-brand .brand-mark,.custom-shell-brand svg { display:block;width:46px;height:46px; }
+.custom-shell-nav[hidden] { display:none!important; }
+.custom-shell-home,.custom-settings-body,.custom-settings-nav,.custom-shell-mine,.custom-player-picker,.custom-panel,.child-home,.child-parent-panel,.child-manage-list { touch-action:pan-y;-webkit-overflow-scrolling:touch; }
+.custom-shell-track { touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch; }
+.custom-settings-nav { overflow-y:auto; }
+html.custom-shell-enabled .custom-shell-mine { overflow-y:auto; }
+.custom-allowed-track { flex-wrap:wrap;overflow-x:visible; }
+.custom-settings-category[hidden],.custom-setting-row[hidden],#settings-page[hidden],#custom-detail-child[hidden] { display:none!important; }

@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Native video is below WebView. Theme backgrounds must never cover the surface. */
-html.hongguo-custom-tv.native-playback,
-html.hongguo-custom-tv.native-playback body,
-html.hongguo-custom-tv.native-playback .app-shell,
-html.hongguo-custom-tv.native-playback .main-surface,
-html.hongguo-custom-tv.native-playback #hero,
-html.hongguo-custom-tv.native-playback .hero-media { background: transparent !important; }
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"],
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"] body,
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"] .app-shell,
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"] .main-surface,
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"] #hero,
+html.hongguo-custom-tv.native-playback[data-custom-screen="player"] .hero-media,
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"],
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"] body,
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"] .app-shell,
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"] .main-surface,
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"] #hero,
+html.hongguo-custom-tv.native-playback[data-custom-screen="feed"] .hero-media { background: transparent !important; }
 html.custom-reference-player .top-bar,
 html.custom-reference-player .hero-top-copy,
 html.custom-reference-player .hero-top-right,
@@ -54,4 +60,17 @@ html.custom-reference-player:not(.custom-reference-feed) .main-surface { width:1
 html.custom-reference-feed .custom-reference-hud-root { left:144px; }
 html.custom-reference-feed .custom-player-menu { padding-left:calc(144px + 4%); }
 html.custom-reference-feed.custom-shell-enabled[data-custom-screen="feed"] .app-shell:not(.is-cinema) #hero { margin-top:0; }
-html.custom-shell-enabled[data-custom-screen="feed"] .right-actions { display:none!important; }
+/* Recommendation uses the same playback pickers with explicit focus zones. */
+html.custom-reference-feed .right-actions { display:flex!important;visibility:visible!important;pointer-events:auto!important;z-index:35;max-height:62%;overflow-y:auto; }
+html.custom-reference-feed .custom-reference-clock { display:none!important; }
+.custom-feed-top,.custom-feed-bottom { position:absolute;left:12px;right:12px;display:flex;overflow-x:auto;pointer-events:auto;z-index:36;padding:6px;background:rgba(12,15,20,.75);border-radius:10px; }
+.custom-feed-top { top:10px; }
+.custom-feed-bottom { bottom:10px; }
+.custom-feed-action { flex:0 0 auto;padding:10px 14px;margin-right:8px;min-height:40px;border-radius:8px;background:#29313e;color:#fff;font-size:15px; }
+.custom-feed-action:focus { outline:2px solid white;background:#465064;outline-offset:-2px; }
+html.custom-reference-player #hero-feed-focus { top:0;left:0;width:100%;height:100%;pointer-events:auto;opacity:1;background:transparent;border:0; }
+html.custom-reference-player #hero-feed-focus:focus { outline:none; }
+html.custom-feed-cinema .sidebar { display:none!important; }
+html.custom-feed-cinema .main-surface { width:100%!important; }
+html.custom-feed-cinema .custom-reference-hud-root { left:0; }
+html.custom-feed-cinema .custom-player-menu { padding-left:5%; }

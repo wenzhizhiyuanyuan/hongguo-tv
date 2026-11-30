@@ -56,6 +56,7 @@ def transform_java(source):
                     !(rotation == 0 || rotation == 90 || rotation == 180 || rotation == 270) || clock < 0 || clock > 2) return false;
             JSONObject safe = new JSONObject().put("frame", frame).put("rotation", rotation).put("clock", clock);
             for (String key : new String[]{"alwaysProgress", "autoNext", "seasonAutoplay"}) safe.put(key, data.getBoolean(key));
+            safe.put("recommendation", data.optBoolean("recommendation", false));
             return preferences.edit().putString("custom_viewing_preferences", safe.toString()).commit();
         } catch (Exception ignored) { return false; }
     }
