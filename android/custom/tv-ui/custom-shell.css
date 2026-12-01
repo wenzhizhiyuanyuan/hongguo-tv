@@ -316,7 +316,9 @@ html.custom-shell-enabled .custom-ranks #rank-filter-panel.custom-rank-expanded 
 /* Flex also supports the Android 6 WebView; coverless growth rows use the full copy column. */
 html.custom-shell-enabled .custom-ranks .rank-row { display:flex; }
 .custom-ranks .rank-row-rank { flex:0 0 34px; }
-.custom-ranks .rank-row > .drama-poster { flex:0 0 auto;margin-right:12px; }
+/* Legacy aspect-ratio fallback positions the image absolutely; reserve its width. */
+.custom-ranks .rank-row > .drama-poster { flex:0 0 auto;width:116px;margin-right:12px; }
+@media (max-width:1400px) { .custom-ranks .rank-row > .drama-poster { width:98px; } }
 .custom-ranks .rank-row-copy { flex:1 1 0;min-width:0;margin:0 12px; }
 .custom-ranks .rank-row-side { flex:0 0 82px; }
 .custom-ranks .rank-row-side > button { margin:5px 0; }
