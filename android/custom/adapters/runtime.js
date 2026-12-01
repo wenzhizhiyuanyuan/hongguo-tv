@@ -72,14 +72,14 @@
     }
     function detailSnapshot(command) {
       var d = phoneDetail;
-      if (!d || d.epoch !== accountEpoch || !childAllows(d.item) && !parentAuthorized(command)) return null;
+      if (!d || d.epoch !== accountEpoch || !childAllows(d.item) && !parentAuthorized(command) && selection !== 'parentSearch') return null;
       var item = d.item, result = card(item);
       result.playable = childAllows(item); result.version = d.version; result.busy = d.busy; result.error = d.error;
       result.intro = text(item.intro, 8000); result.tags = (item.tags || []).slice(0, 12).map(function(tag){return text(tag, 100);});
       result.score = text(item.score, 30);
       result.episodeNumbers = (item.episodes || []).map(function(episode){return Number(episode.index);}).filter(function(n){return finite(n)&&n>0&&Math.floor(n)===n;}).slice(0, 5000);
       result.seasonsBusy = d.seasonsBusy; result.seasonsError = d.seasonsError;
-      result.seasons = d.seasons.filter(function(season){return childAllows(season)||parentAuthorized(command);}).map(function(season){var row=card(season);row.label=text(season.label||season.title);row.upcoming=!!season.upcoming;return row;});
+      result.seasons = d.seasons.filter(function(season){return childAllows(season)||parentAuthorized(command)||selection === 'parentSearch';}).map(function(season){var row=card(season);row.label=text(season.label||season.title);row.upcoming=!!season.upcoming;return row;});
       return result;
     }
     function readPhoneDetail(item) {
@@ -102,7 +102,8 @@
       var item = currentItem(), p = pager(), data = accountData || {};
       var qr = accountQR ? accountQR.snapshot() : {};
       var child = childState(), parent = parentAuthorized(command);
-      var list = (child.enabled && !parent ? child.items : rows()).filter(function (row) { return row && row.series_id; });
+      var restrictedList = child.enabled && !parent && selection !== 'parentSearch';
+      var list = (restrictedList ? child.items : rows()).filter(function (row) { return row && row.series_id; });
       offset = Math.min(offset, Math.max(0, Math.floor((list.length - 1) / 20) * 20));
       var result = {
         search: phoneContext && phoneContext.query ? { query: phoneContext.query, revision: phoneContext.revision, source: phoneContext.source, synced: phoneContext.synced, loaded: phoneContext.pager.loaded, busy: phoneContext.pager.busy, error: phoneContext.pager.error, total: phoneContext.pager.items.length } : null,
@@ -140,7 +141,8 @@
         caps: { playback: !!activePlayback, search: true, library: true, login: true,
           coverProxy: false, producer: false, childMode: true, upload: true }
       };
-      if (child.enabled && !parent) { result.search = null; result.selection = 'allowed'; result.account = { loggedIn: false }; result.filters = []; result.browse = false; result.error = ''; result.more = offset + 20 < list.length; }
+      if (child.enabled && !parent) result.account = { loggedIn: false };
+      if (restrictedList) { result.search = null; result.selection = 'allowed'; result.account = { loggedIn: false }; result.filters = []; result.browse = false; result.error = ''; result.more = offset + 20 < list.length; }
       return result;
     }
     function navigate(page) {
@@ -187,7 +189,7 @@
           return JSON.parse(window.HongguoCustomHost.childCommand(JSON.stringify({ action: 'childAdd', token: command.token, item: matching })));
         }
         if (action === 'status') return { ok: true, data: snapshot(command) };
-        if (childState().enabled && !parentAuthorized(command) && ['search','browse','filter','navigate','account','loginQr','sendCode','login','cancelLogin','favorite'].indexOf(action) >= 0) fail('请先验证家长身份');
+        if (childState().enabled && !parentAuthorized(command) && ['browse','filter','navigate','account','loginQr','sendCode','login','cancelLogin','favorite'].indexOf(action) >= 0) fail('请先验证家长身份');
         if (applicationInBackground || document.hidden) fail('电视应用不在前台');
         if (!finite(command.scope) || command.scope !== accountEpoch) fail('账户状态已变化，请刷新');
         if (childState().enabled && ['navigate','browse','filter','account','loginQr','sendCode','login','cancelLogin'].indexOf(action) >= 0) fail('儿童模式下请使用家长关键词搜索，电视保持儿童界面');
@@ -199,7 +201,7 @@
             if(command.view!==viewToken())fail('列表已变化，请刷新后重新选择');
             detailItem = findItem(command.id);
           }
-          if(!detailItem || !childAllows(detailItem)&&!parentAuthorized(command))fail('请家长验证后查看此剧');
+          if(!detailItem || !childAllows(detailItem)&&!parentAuthorized(command)&&selection !== 'parentSearch')fail('请家长验证后查看此剧');
           if(detailItem.upcoming)fail('此季尚未上线');
           readPhoneDetail(detailItem);
         } else if(action === 'detailPlay') {
@@ -223,7 +225,7 @@
             selection = 'parentSearch'; offset = 0;
             phoneContext.query = query; phoneContext.revision++; phoneContext.synced = false;
             phoneContext.pager.reset({ q: query });
-          } else if (pageMode() !== 'search' || childState().enabled && parentAuthorized(command)) {
+          } else if (pageMode() !== 'search' || childState().enabled) {
             searchInput.value = query;
             selection = 'parentSearch'; offset = 0; activeSearchQuery = query; searchKind = 'keyword';
             searchPager.reset({ q: query });
@@ -246,9 +248,11 @@
           selectSearchFilter(chosen);
         } else if (action === 'list') {
           if (['favorites', 'history', 'browse', 'allowed'].indexOf(command.kind) < 0) fail('不支持的片单');
-          if (!(command.kind === 'browse' && selection === 'parentSearch')) selection = command.kind; offset = 0;
+          if (command.kind === 'browse' && childState().enabled) selection = 'parentSearch';
+          else if (!(command.kind === 'browse' && selection === 'parentSearch')) selection = command.kind;
+          offset = 0;
         } else if (action === 'more') {
-          if (childState().enabled && !parentAuthorized(command)) selection = 'allowed';
+          if (childState().enabled && !parentAuthorized(command) && selection !== 'parentSearch') selection = 'allowed';
           if (command.direction === 'previous') offset = Math.max(0, offset - 20);
           else if (offset + 20 < rows().length) offset += 20;
           else {

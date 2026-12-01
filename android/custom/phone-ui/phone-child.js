@@ -22,7 +22,7 @@
   }
   function cardAuthorization(item, allowed, anchor) {
     if (cardDialog) return;
-    if(token && current && current.parent){
+    if(token){
       if(busy)return;busy=true;anchor.disabled=true;
       var action={action:allowed?'childRemove':'childAdd',token:token};
       if(allowed)action.id=item.id;else action.item={series_id:item.id,title:item.title};
@@ -110,7 +110,10 @@
       by('parent-setup').hidden = !!child.configured;
       by('parent-actions').hidden = !state.parent;
       var locked = child.enabled && !state.parent;
-      ['browse','library','account'].forEach(function (id) {
+      document.querySelector('[data-tab="browse"]').hidden = false;
+      Array.prototype.forEach.call(by('browse').querySelectorAll('[data-page]'), function (button) { button.hidden = !!child.enabled; });
+      by('browse').querySelector('.hint').textContent = child.enabled ? '搜索结果仅在手机显示；加入儿童列表需验证家长密码，有效期内无需重复输入。' : '搜索结果同步显示在电视，点选作品即可播放。';
+      ['library','account'].forEach(function (id) {
         document.querySelector('[data-tab="' + id + '"]').hidden = locked;
         if (locked) by(id).hidden = true;
       });

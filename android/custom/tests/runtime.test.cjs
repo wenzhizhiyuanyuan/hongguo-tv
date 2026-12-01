@@ -196,10 +196,10 @@ test('list actions accept the current view and invoke upstream once', () => {
   }
 });
 
-test('child mode rejects unapproved playback and phone account/search entry', () => {
+test('child mode rejects unapproved playback and phone account/TV navigation', () => {
   const h = harness();
   h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
-  for (const action of ['search', 'account', 'login', 'browse', 'navigate']) {
+  for (const action of ['account', 'login', 'browse', 'navigate']) {
     assert.equal(h.send({ action, query: 'example', page: 'rank' }).ok, false);
   }
   const status = h.runtime.snapshot();
@@ -280,4 +280,53 @@ test('home exposes recommendation failures and manual retry reuses loader only o
   h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }) };
   h.runtime.ui('retryHomeRecommendations');
   assert.equal(h.calls.length, 1);
+});
+
+
+test('child phone search stays browsable after auth expires but add and playback require permission', () => {
+  const h = harness();
+  let authorized = false;
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
+  h.state.window.HongguoCustomHost = {
+    childPermit: token => authorized && token === 'parent',
+    childCommand: data => { h.calls.push(['childCommand', JSON.parse(data).item.series_id]); return '{"ok":true}'; }
+  };
+  const search = h.send({ action: 'search', query: 'example' });
+  assert.equal(search.ok, true);
+  assert.equal(search.data.selection, 'browse');
+  assert.equal(search.data.items[0].id, 'series-1');
+  assert.equal(h.state.mode, 'recommend');
+  assert.equal(h.send({ action: 'childAdd', item: { series_id: 'series-1' } }).ok, false);
+  authorized = true;
+  for (let i=0;i<2;i++) assert.equal(h.send({ action: 'childAdd', token: 'parent', item: { series_id: 'series-1' } }).ok, true);
+  authorized = false;
+  const status = h.send({ action: 'status', token: 'parent' }).data;
+  assert.equal(status.parent, false);
+  assert.equal(status.selection, 'browse');
+  assert.equal(status.items[0].id, 'series-1');
+  assert.equal(h.send({ action: 'childAdd', token: 'parent', item: { series_id: 'series-1' } }).ok, false);
+  assert.equal(h.send({ action: 'play', id: 'series-1', view: status.view }).ok, false);
+  assert.equal(h.calls.filter(c => c[0] === 'childCommand').length, 2);
+  assert.equal(h.calls.some(c => c[0] === 'startPlayer' || c[0] === 'activatePage'), false);
+});
+
+test('child discovery phone context supports paging, detail and returning from allowed list without TV navigation', async () => {
+  const h = harness();
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }), allows: () => false };
+  h.state.customSearchRequest = () => {};
+  h.state.HongguoPagination = { create: () => ({ items: [], hasMore: () => false, reset() { this.items = Array.from({length:21}, (_,i)=>({series_id:'phone-'+i,title:'Result '+i})); this.loaded=true; } }) };
+  h.state.getDetail = item => Promise.resolve({...item, episodes:[{index:1}]});
+  h.state.getSeasonCatalog = () => Promise.resolve([]);
+  const send = command => h.send({source:'general', ...command});
+  assert.equal(send({action:'search',query:'example'}).data.items[0].id, 'phone-0');
+  const next = send({action:'more'}).data;
+  assert.equal(next.offset,20);assert.equal(next.items[0].id,'phone-20');
+  assert.equal(send({action:'detail',id:'phone-20',view:next.view}).ok,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  const detail=send({action:'status'}).data.detail;
+  assert.equal(detail.id,'phone-20');assert.equal(detail.playable,false);
+  assert.equal(send({action:'detailPlay',id:detail.id,detailVersion:detail.version,value:1}).ok,false);
+  assert.equal(send({action:'list',kind:'allowed'}).data.items.length,0);
+  assert.equal(send({action:'list',kind:'browse'}).data.items[0].id,'phone-0');
+  assert.equal(h.calls.some(c=>c[0]==='activatePage'||c[0]==='startPlayer'),false);
 });

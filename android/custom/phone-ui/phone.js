@@ -136,7 +136,7 @@
       card.appendChild(cover);
       var title = document.createElement('h3'); title.textContent = item.title; card.appendChild(title);
       var meta = document.createElement('p'); meta.textContent = item.episodes ? '共 ' + item.episodes + ' 集' : '短剧'; card.appendChild(meta);
-      var play = document.createElement('button'); play.className = 'primary'; play.textContent = '在电视播放'; play.onclick = function () { send('play', { id: item.id }); }; card.appendChild(play);
+      var play = document.createElement('button'); play.className = 'primary'; play.disabled = !!(state.child && state.child.enabled && !(state.child.items || []).some(function (row) { return String(row.series_id) === String(item.id); })); play.textContent = '在电视播放'; play.onclick = function () { send('play', { id: item.id }); }; card.appendChild(play);
       if (state.child && window.HongguoPhoneChild) window.HongguoPhoneChild.card(card, item);
       if (state.child && state.child.enabled && !state.parent) { by('cards').appendChild(card); return; }
       var favorite = document.createElement('button'); favorite.textContent = item.favorite ? '取消收藏' : '收藏'; favorite.onclick = function () { send('favorite', { id: item.id, value: !item.favorite }); }; card.appendChild(favorite);
@@ -220,8 +220,9 @@
     by('results').hidden = (tab !== 'browse' && tab !== 'library' && tab !== 'allowed') || !state || state.selection !== desiredList;
     if (!state || !state.account) return;
     if (state.child && state.child.enabled && !state.parent) {
-      parentToken = ''; desiredList = 'allowed';
-      if (tab !== 'remote' && tab !== 'player' && tab !== 'parent') tab = 'allowed';
+      parentToken = '';
+      if (tab !== 'browse' && tab !== 'remote' && tab !== 'player' && tab !== 'parent') tab = 'allowed';
+      desiredList = tab === 'browse' ? 'browse' : 'allowed';
     }
     if (window.HongguoPhoneChild) window.HongguoPhoneChild.render(state);
     by('results').hidden = (tab !== 'browse' && tab !== 'library' && tab !== 'allowed') || state.selection !== desiredList;
