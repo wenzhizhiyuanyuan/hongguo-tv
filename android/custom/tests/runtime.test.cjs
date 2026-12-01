@@ -257,3 +257,27 @@ test('child mode blocks unauthorized detail playback even after a parent viewed 
   assert.equal(h.send({action:'detailPlay',id:d.id,detailVersion:d.version,value:1}).ok,false);
   assert.equal(h.runtime.snapshot().detail,null);
 });
+
+test('home exposes recommendation failures and manual retry reuses loader only on idle normal home', async () => {
+  const h = harness();
+  h.state.shell = { classList: { contains: () => false } };
+  h.state.document.documentElement = { getAttribute: () => 'home', classList: { contains: () => false } };
+  h.state.feedPager = { items: [], loaded: false, busy: false, error: '红果账号响应读取失败' };
+  h.state.feedPager.load = retry => { h.calls.push(['feedPager.load', retry]); return Promise.resolve(); };
+  assert.equal(h.runtime.presentation().homeRecommendationState.error, '红果账号响应读取失败');
+  assert.equal(h.runtime.presentation().error, ''); // Unrelated visible-list state must not mask feed failure.
+  h.state.feedPager.busy = true;
+  assert.equal(h.runtime.presentation().homeRecommendationState.busy, true);
+  h.runtime.ui('retryHomeRecommendations');
+  assert.equal(h.calls.length, 0);
+  h.state.feedPager.busy = false;
+  await h.runtime.ui('retryHomeRecommendations');
+  assert.deepEqual(h.calls, [['feedPager.load', true]]);
+  h.state.mode = 'player';
+  h.runtime.ui('retryHomeRecommendations');
+  assert.equal(h.calls.length, 1);
+  h.state.mode = 'recommend';
+  h.state.window.HongguoChildPolicy = { state: () => ({ enabled: true, items: [] }) };
+  h.runtime.ui('retryHomeRecommendations');
+  assert.equal(h.calls.length, 1);
+});

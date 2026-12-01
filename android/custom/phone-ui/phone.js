@@ -1,6 +1,16 @@
 (function () {
   'use strict';
-  var parentToken = '', authEpoch = 0;
+  var parentToken = '', authEpoch = 0, searchNoticeKey = '', detailScope = null;
+  function searchNotice() {
+    var search = state && state.search;
+    if (!search) return;
+    var key = JSON.stringify([state.scope, search.revision, search.busy, search.error, search.loaded, search.synced, search.total]);
+    if (key === searchNoticeKey) return;
+    searchNoticeKey = key;
+    if (search.error) message('搜索失败：' + search.error);
+    else if (search.busy) message('正在搜索…');
+    else if (search.loaded) message(search.source === 'search' && search.synced ? '已发送，请查看电视状态' : '找到 ' + search.total + ' 部作品' + (search.source === 'search' ? state.child && state.child.enabled ? '；仅供家长管理' : '；电视进入搜索页后显示' : ''));
+  }
   var detailPanel = null, detailId = '', detailKey = '', detailGroup = 0, detailAnchor = null;
   var state = null, busy = false, polling = false, timer = null, tab = 'browse', online = false, cardsKey = '';
   var pendingCommand = null, pendingList = null, desiredList = 'browse';
@@ -47,7 +57,7 @@
     clearTimeout(timer); busy = true;
     request(command, function (result) {
       busy = false;
-      if (result.ok) { state = result.data; message(result.message || '已发送，请查看电视状态'); render(); }
+      if (result.ok) { state = result.data; message(result.message || ''); if(command.action==='search')searchNoticeKey=''; render(); }
       else {message(result.error);if(command.action==='detail'&&detailPanel)detailPanel.querySelector('[role=status]').textContent=result.error;}
       // Only commands that have never been sent can be drained. Never retry
       // the completed request, including an ambiguous timeout result.
@@ -136,11 +146,32 @@
   function node(tag, cls, value) { var n=document.createElement(tag);n.className=cls||'';if(value!==undefined)n.textContent=value;return n; }
   function detailButton(label, fn, cls) { var n=node('button',cls,label);n.type='button';n.onclick=fn;return n; }
   function closePhoneDetail() { if(detailPanel)detailPanel.parentNode.removeChild(detailPanel);detailPanel=null;detailId='';detailKey='';if(detailAnchor&&document.documentElement.contains(detailAnchor))detailAnchor.focus(); }
+  function installDetailSwipe(panel) {
+    var start=null, horizontal=false, suppressClick=false;
+    panel.addEventListener('touchstart',function(event){
+      start=null;horizontal=false;
+      if(event.touches.length!==1||document.querySelector('.child-password-overlay')||event.target.closest('.phone-episode-groups'))return;
+      var touch=event.touches[0];start={x:touch.clientX,y:touch.clientY,time:Date.now()};
+    },{passive:true});
+    panel.addEventListener('touchmove',function(event){
+      if(!start)return;if(event.touches.length!==1){start=null;return;}
+      var dx=event.touches[0].clientX-start.x,dy=event.touches[0].clientY-start.y;
+      if(!horizontal&&Math.abs(dy)>14&&Math.abs(dy)>Math.abs(dx)){start=null;return;}
+      if(dx>20&&dx>Math.abs(dy)*1.7){horizontal=true;event.preventDefault();}
+    },{passive:false});
+    panel.addEventListener('touchend',function(event){
+      if(!start)return;var touch=event.changedTouches[0],dx=touch.clientX-start.x,dy=Math.abs(touch.clientY-start.y);
+      if(horizontal&&dx>Math.max(75,panel.clientWidth*.2)&&dx>dy*1.7&&Date.now()-start.time<1500){suppressClick=true;event.preventDefault();closePhoneDetail();}
+      start=null;
+    },{passive:false});
+    panel.addEventListener('touchcancel',function(){start=null;horizontal=false;},{passive:true});
+    panel.addEventListener('click',function(event){if(suppressClick){event.preventDefault();event.stopImmediatePropagation();suppressClick=false;}},true);
+  }
   function openPhoneDetail(id, anchor, version) {
     var extra={id:id};if(version!==undefined)extra.detailVersion=version;
     if(!send('detail',extra))return;
     detailId=String(id);detailKey='';detailGroup=0;detailAnchor=anchor||detailAnchor;
-    if(!detailPanel){detailPanel=node('section','phone-detail');detailPanel.setAttribute('role','dialog');detailPanel.setAttribute('aria-modal','true');detailPanel.setAttribute('aria-label','剧集详情');document.body.appendChild(detailPanel);}
+    if(!detailPanel){detailPanel=node('section','phone-detail');detailPanel.setAttribute('role','dialog');detailPanel.setAttribute('aria-modal','true');detailPanel.setAttribute('aria-label','剧集详情');installDetailSwipe(detailPanel);document.body.appendChild(detailPanel);}
     detailPanel.textContent='';detailPanel.appendChild(detailButton('返回',closePhoneDetail,'phone-detail-back'));
     var status=node('p','','正在加载详情…');status.setAttribute('role','status');detailPanel.appendChild(status);detailPanel.scrollTop=0;detailPanel.querySelector('button').focus();
   }
@@ -172,11 +203,20 @@
     if(d.seasonsBusy)detailPanel.appendChild(node('p','','正在加载系列剧…'));
     else if(d.seasonsError){detailPanel.appendChild(node('p','',d.seasonsError));detailPanel.appendChild(detailButton('重试系列剧',function(){openPhoneDetail(d.id,null,d.version);}));}
     else if(!(d.seasons||[]).length)detailPanel.appendChild(node('p','','暂无系列剧'));
-    (d.seasons||[]).forEach(function(season){var b=detailButton(season.label||season.title,function(){openPhoneDetail(season.id,null,d.version);},'phone-season');b.disabled=season.upcoming;if(String(season.id)===String(d.id))b.setAttribute('aria-current','true');detailPanel.appendChild(b);});
+    var seasons=node('div','phone-seasons');
+    (d.seasons||[]).forEach(function(season){
+      var b=detailButton('',function(){openPhoneDetail(season.id,null,d.version);},'phone-season');
+      var poster=node('span','phone-season-poster');
+      if(season.cover){var img=node('img');img.src=season.cover;img.alt=season.title;img.setAttribute('referrerpolicy','no-referrer');img.onerror=function(){this.hidden=true;};poster.appendChild(img);}else poster.textContent='暂无封面';
+      b.appendChild(poster);b.appendChild(node('strong','',season.title||season.label));
+      b.appendChild(node('small','',season.upcoming?'待上线':season.episodes?'共 '+season.episodes+' 集':'集数待更新'));
+      b.disabled=season.upcoming;if(String(season.id)===String(d.id))b.setAttribute('aria-current','true');seasons.appendChild(b);
+    });detailPanel.appendChild(seasons);
     detailPanel.scrollTop=scroll;
   }
   document.addEventListener('keydown',function(event){if(event.key==='Escape'&&detailPanel&&!document.querySelector('.child-password-overlay')){event.preventDefault();closePhoneDetail();}});
   function render() {
+    if (state && detailScope !== state.scope) { if (detailScope !== null) closePhoneDetail(); detailScope = state.scope; searchNoticeKey = ''; }
     by('results').hidden = (tab !== 'browse' && tab !== 'library' && tab !== 'allowed') || !state || state.selection !== desiredList;
     if (!state || !state.account) return;
     if (state.child && state.child.enabled && !state.parent) {
@@ -209,7 +249,7 @@
     by('page').textContent = '第 ' + (Math.floor(state.offset / 20) + 1) + ' 页';
     by('previous-page').disabled = !state.offset;
     by('next-page').disabled = state.busy || !state.more && !state.error;
-    renderCards();renderPhoneDetail();
+    renderCards();renderPhoneDetail();searchNotice();
   }
   each('[data-tab]', function (node) { node.onclick = function () { switchTab(node.getAttribute('data-tab')); }; });
   each('[data-key]', function (node) { node.onclick = function () { send('key', { value: node.getAttribute('data-key') }); }; });

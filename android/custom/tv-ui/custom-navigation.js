@@ -15,7 +15,7 @@
     var runtime = window.HongguoCustomRuntime;
     if (!runtime) return false;
     var p = runtime.presentation(), s = runtime.snapshot(), active = document.activeElement;
-    if (!s.active || p.overlay || active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) { clear(); return false; }
+    if (!p.player || !s.active || p.overlay || active && /INPUT|TEXTAREA|SELECT/.test(active.tagName)) { clear(); return false; }
     if (/^[0-9]$/.test(key)) {
       if (repeat) return true;
       if (identity !== s.seriesId || scope !== s.scope) clear();

@@ -278,3 +278,67 @@ html.custom-shell-enabled .custom-shell-rail { overflow-y:auto;overflow-x:hidden
 html.custom-shell-enabled .custom-shell-mine { overflow-y:auto; }
 .custom-allowed-track { flex-wrap:wrap;overflow-x:visible; }
 .custom-settings-category[hidden],.custom-setting-row[hidden],#settings-page[hidden],#custom-detail-child[hidden] { display:none!important; }
+
+/* Group navigation and manual data refresh share reachable remote-control rows. */
+html.custom-shell-enabled #rank-page > .rank-heading-row > .rank-view-switch { display:flex;margin-left:0; }
+html.custom-shell-enabled #radar-view-switch { display:flex;align-items:center;flex-wrap:wrap; }
+html.custom-shell-enabled #radar-view-switch .radar-refresh { margin-left:auto; }
+html.custom-shell-enabled #radar-view-switch button { flex-shrink:0; }
+html.custom-shell-enabled #radar-refresh[aria-disabled="true"] { opacity:.5; }
+
+/* Space includes focus rings; scroll containers must not crop the first card. */
+html.custom-shell-enabled .custom-shell-mine { padding:25px 10px 20px; }
+.custom-shell-mine-tiles { padding:8px; }
+.custom-nav-number { display:inline-block;min-width:15px;font-size:11px;opacity:.7;border:1px solid currentColor;border-radius:3px;text-align:center;margin-right:5px; }
+.custom-single-hot-tab { display:none!important; }
+html.custom-shell-enabled .custom-ranks > .rank-heading-row,
+html.custom-shell-enabled .custom-ranks #rank-subnav,
+html.custom-shell-enabled .custom-ranks #rank-radar-view,
+html.custom-shell-enabled .custom-ranks .rank-filter-heading { display:none!important; }
+html.custom-shell-enabled .custom-ranks .rank-layout { display:flex!important; }
+html.custom-shell-enabled .custom-ranks .rank-main { min-width:0;flex:1; }
+.custom-rank-categories { display:flex;flex-direction:column;flex:0 0 122px;padding:6px;margin-right:18px;overflow-y:auto; }
+.custom-rank-categories button { flex-shrink:0;padding:11px 9px;margin:3px;border-radius:7px;text-align:left;font-size:16px; }
+.custom-rank-types { display:flex;flex-wrap:wrap;margin:10px 0; }
+.custom-rank-types button { padding:8px 12px;margin:3px 8px 3px 0;border-radius:7px; }
+.custom-rank-types .is-active,.custom-rank-categories .is-active { color:#ffad80;background:rgba(230,98,48,.18); }
+.custom-rank-categories button:focus,.custom-rank-types button:focus,[data-focus=custom-rank-refresh]:focus { outline:3px solid #ff824d;outline-offset:1px; }
+html.custom-shell-enabled .custom-ranks #rank-filter-panel { display:none!important; }
+html.custom-shell-enabled .custom-ranks #rank-filter-panel.custom-rank-expanded,
+html.custom-shell-enabled .custom-ranks #rank-filter-panel.custom-rank-expanded #rank-panels { display:block!important; }
+.custom-rank-status { font-size:13px;opacity:.75;white-space:normal; }
+.custom-rank-status:empty { display:none; }
+.custom-rank-categories[hidden],[data-focus=custom-rank-refresh][hidden] { display:none!important; }
+[data-focus=custom-rank-refresh] { padding:8px 14px;border-radius:6px;margin-bottom:8px; }
+[data-focus=custom-rank-refresh][aria-disabled=true] { opacity:.5; }
+.custom-rank-categories button,.custom-rank-types button,[data-focus=custom-rank-refresh] { background:rgba(128,128,128,.12);color:inherit;border:1px solid transparent; }
+.custom-rank-types .is-active,.custom-rank-categories .is-active { color:#ffad80;background:rgba(230,98,48,.18); }
+/* Flex also supports the Android 6 WebView; coverless growth rows use the full copy column. */
+html.custom-shell-enabled .custom-ranks .rank-row { display:flex; }
+.custom-ranks .rank-row-rank { flex:0 0 34px; }
+.custom-ranks .rank-row > .drama-poster { flex:0 0 auto;margin-right:12px; }
+.custom-ranks .rank-row-copy { flex:1 1 0;min-width:0;margin:0 12px; }
+.custom-ranks .rank-row-side { flex:0 0 82px; }
+.custom-ranks .rank-row-side > button { margin:5px 0; }
+.custom-ranks .custom-growth-row .rank-row-title { white-space:normal; }
+.custom-ranks .custom-growth-row .rank-row-intro { display:block;overflow:visible;white-space:normal;-webkit-line-clamp:unset; }
+
+/* Numeric badges replace icons, leaving room for rank labels on the narrow rail. */
+.custom-shell-nav .custom-nav-label { white-space:nowrap; }
+.custom-shell-nav .custom-nav-number { flex:0 0 18px;margin-right:8px; }
+.custom-rank-types [data-focus=custom-rank-refresh] { margin-left:auto;margin-right:0; }
+.custom-ranks .rank-row-side { display:none!important; }
+.custom-update-guide { line-height:1.7; }
+.custom-update-guide .account-action { margin:8px 0; }
+/* Restore compact radar rows, fitting the same columns without requiring CSS Grid. */
+html.custom-shell-enabled .custom-growth-table .radar-table-head,
+html.custom-shell-enabled .custom-growth-table .radar-row { display:flex;min-width:0;padding:10px 5px;column-gap:0; }
+.custom-growth-table .radar-table-head > span,
+.custom-growth-table .radar-row > span { min-width:0;flex:0 0 10%;padding:0 3px;box-sizing:border-box;font-size:12px;overflow-wrap:break-word; }
+.custom-growth-table .radar-table-head > span:first-child,
+.custom-growth-table .radar-row > span:first-child { flex-basis:6%; }
+.custom-growth-table .radar-table-head > span:nth-child(2),
+.custom-growth-table .radar-row > span:nth-child(2) { flex:1 1 0;white-space:normal;font-size:14px; }
+.custom-growth-table .radar-table-head > span:nth-child(3),
+.custom-growth-table .radar-row > span:nth-child(3) { flex-basis:8%; }
+.custom-shell-action[hidden] { display:none!important; }

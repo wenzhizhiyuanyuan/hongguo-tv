@@ -10,7 +10,8 @@ import sys
 import tempfile
 
 STUBS = {
-    'android/content/SharedPreferences.java': 'package android.content; public class SharedPreferences {public int getInt(String key,int fallback){return fallback;} public Editor edit(){return new Editor();} public static class Editor {public Editor putInt(String key,int value){return this;} public void apply(){}}}',
+    "rocks/aston/hongguotv/BuildConfig.java": 'package rocks.aston.hongguotv; public class BuildConfig { public static final String VERSION_NAME="0.0.0"; }',
+    'android/content/SharedPreferences.java': 'package android.content; public class SharedPreferences {public int getInt(String key,int fallback){return fallback;} public String getString(String key,String fallback){return fallback;} public Editor edit(){return new Editor();} public static class Editor {public Editor putInt(String key,int value){return this;} public Editor putString(String key,String value){return this;} public void apply(){}}}',
     'android/graphics/Bitmap.java': 'package android.graphics; public class Bitmap {public enum Config{ARGB_8888} public static Bitmap createBitmap(int[] p,int w,int h,Config c){return new Bitmap();}}',
     'android/graphics/Color.java': 'package android.graphics; public class Color {public static final int BLACK=0xff000000, WHITE=0xffffffff;}',
     'android/view/Gravity.java': 'package android.view; public class Gravity {public static final int CENTER_HORIZONTAL=1;}',

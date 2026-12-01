@@ -15,6 +15,7 @@ import com.google.zxing.BarcodeFormat;
 import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.common.BitMatrix;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.json.JSONTokener;
 import java.io.*;
 import java.net.*;
@@ -112,7 +113,10 @@ public final class CustomTvHost {
         } catch (Exception e) { error = "无法开启局域网遥控，请检查 Wi-Fi 连接"; }
     }
 
-    @JavascriptInterface public void showPairing() {
+    @JavascriptInterface public void showPairing() { showPairing(false); }
+    @JavascriptInterface public void showSearchPairing() { showPairing(true); }
+
+    private void showPairing(boolean search) {
         main.post(() -> {
             if (closed || !foreground || !host.trusted()) return;
             ensureSession();
@@ -121,9 +125,9 @@ public final class CustomTvHost {
             webView.evaluateJavascript("window.HongguoCustomRuntime&&window.HongguoCustomRuntime.pairingOpened()", ignored -> {
             if (closed || !foreground || !host.trusted() || session != current) return;
             restorePairingFocus = true;
-            AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle("手机遥控");
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(search ? "手机搜索" : "手机遥控");
             if (current == null) builder.setMessage(error);
-            else builder.setView(pairingView(current.origin + "/" + current.token + "/"));
+            else builder.setView(pairingView(current.origin + "/" + current.token + (search ? "/search/" : "/")));
             dialog = builder
                 .setPositiveButton("继续看电视", (d, which) -> {})
                 .setNegativeButton("断开连接", (d, which) -> revoke()).create();
@@ -172,6 +176,29 @@ public final class CustomTvHost {
         address.setPadding(0, 12, 0, 0);
         layout.addView(address);
         return layout;
+    }
+
+    private JSONObject sanitizeNavigation(JSONObject input) {
+        JSONArray ranks = new JSONArray(); Set<String> seen = new HashSet<>();
+        Set<String> allowed = new HashSet<>(Arrays.asList("favorites", "hot", "growth", "search", "follow", "recommend", "new", "premium", "reservation"));
+        JSONArray values = input.optJSONArray("ranks");
+        if (values != null) for (int i = 0; i < values.length(); i++) {
+            String key = values.optString(i);
+            if (allowed.contains(key) && seen.add(key)) ranks.put(key);
+        }
+        return object("independentRanks", Boolean.TRUE.equals(input.opt("independentRanks")),
+            "numericNavigation", Boolean.TRUE.equals(input.opt("numericNavigation")), "ranks", ranks);
+    }
+    @JavascriptInterface public String applicationVersion() { return BuildConfig.VERSION_NAME; }
+
+    @JavascriptInterface public String navigationPreferences() {
+        try { return sanitizeNavigation(new JSONObject(activity.getPreferences(0).getString("custom_navigation", "{}"))).toString(); }
+        catch (Exception ignored) { return sanitizeNavigation(new JSONObject()).toString(); }
+    }
+    @JavascriptInterface public void setNavigationPreferences(String json) {
+        if (closed || !foreground || !host.trusted()) return;
+        try { activity.getPreferences(0).edit().putString("custom_navigation", sanitizeNavigation(new JSONObject(json)).toString()).apply(); }
+        catch (Exception ignored) { }
     }
 
     @JavascriptInterface public String childStatus() { return child.status().toString(); }
@@ -315,6 +342,8 @@ public final class CustomTvHost {
                 String prefix = "/" + token + "/";
                 if (!parts[1].startsWith(prefix)) { reply(socket, 403, "application/json", failure("配对已失效")); return; }
                 String path = parts[1].substring(prefix.length());
+                boolean searchSource = path.startsWith("search/");
+                if (searchSource) path = path.substring("search/".length());
                 if ("GET".equals(parts[0])) {
                     if (headers.containsKey("content-length") && !"0".equals(headers.get("content-length"))) throw new IOException("GET body");
                     if (path.isEmpty()) path = "index.html";
@@ -337,6 +366,7 @@ public final class CustomTvHost {
                         if (count < 0) throw new EOFException(); offset += count;
                     }
                     JSONObject command = new JSONObject(new String(body, "UTF-8"));
+                    command.put("source", searchSource ? "search" : "general");
                     if (!COMMANDS.contains(command.optString("action")) && !command.optString("action").startsWith("child") && !command.optString("action").startsWith("update")) { reply(socket, 400, "application/json", failure("不支持此操作")); return; }
                     reply(socket, 200, "application/json", dispatch(this, command));
                 } else reply(socket, 405, "application/json", failure("不支持此请求"));

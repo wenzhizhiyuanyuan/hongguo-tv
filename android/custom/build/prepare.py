@@ -108,7 +108,13 @@ def transforms(root):
     app = replace_once(app, '  function playEpisode(index) {', '  function playEpisode(index) {\n    if (window.HongguoCustomPlayback) window.HongguoCustomPlayback.cancelExternalReturn();\n    if (window.HongguoCustomRuntime) window.HongguoCustomRuntime.resumeFromDetail();')
     app = replace_once(app, "    searchSuggestionReturnKey = '';\n    scheduleControlsHide();\n  }", "    searchSuggestionReturnKey = '';\n    scheduleControlsHide();\n    if (window.HongguoCustomPlayback) setTimeout(function () { window.HongguoCustomPlayback.externalPanelClosed(); }, 0);\n  }")
     app = replace_once(app, '    discussionReturn = null;\n  }', "    discussionReturn = null;\n    if (restore !== false && window.HongguoCustomPlayback) setTimeout(function () { window.HongguoCustomPlayback.externalPanelClosed('discussion'); }, 0);\n  }")
-    runtime = (custom / 'adapters/runtime.js').read_text()
+    for rank_hook in ['  function renderRankSelectors(data) {', '  function renderRank(items, append) {']:
+        app = replace_once(app, rank_hook, rank_hook + '\n    setTimeout(function () { if (window.HongguoCustomRanks) window.HongguoCustomRanks.refresh(); }, 0);')
+    from phone_search_hooks import apply_phone_search_hooks
+    app = apply_phone_search_hooks(app)
+    app = replace_once(app, "    document.getElementById('search-hot').classList.toggle('is-hidden', !selected);", "    tabs.classList.toggle('custom-single-hot-tab', tabs.children.length <= 1);\n    document.getElementById('search-hot').classList.toggle('is-hidden', !selected);")
+    app = replace_once(app, "      status: function (p) { listStatus(p, id); },", "      status: function (p) { listStatus(p, id); if (endpoint === '/api/v1/lists/recommend' && window.HongguoCustomRuntime) window.HongguoCustomRuntime.notify(); },")
+    runtime = (custom / 'adapters/runtime.js').read_text() + '\n' + (custom / 'adapters/ranking.js').read_text()
     # The runtime needs access to upstream closure-owned controllers/state.
     closing = '\n}());'
     if not app.rstrip().endswith(closing):

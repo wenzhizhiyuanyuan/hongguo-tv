@@ -8,12 +8,41 @@
     var selection = 'browse';
     var offset = 0;
     var remoteFavoriteBusy = false, phoneDetail = null, phoneDetailVersion = 0;
+    var phoneContexts = {}, phoneContext = null, syncedPhoneRevision = '', lastPhoneSyncPage = '';
+    function contextFor(source) {
+      source = source === 'search' ? 'search' : 'general';
+      var c = phoneContexts[source];
+      if (!c || c.epoch !== accountEpoch) {
+        if (c) c.pager.cancel();
+        c = { source: source, epoch: accountEpoch, selection: 'browse', offset: 0, detail: null, query: '', revision: 0, synced: false };
+        c.pager = HongguoPagination.create({ request: customSearchRequest, render: function () {},
+          status: function () { if (c.epoch === accountEpoch && source === 'search') syncPhoneSearch(); } });
+        phoneContexts[source] = c;
+      }
+      return c;
+    }
+    function syncPhoneSearch() {
+      var enteredSearch = pageMode() === 'search' && lastPhoneSyncPage !== 'search';
+      lastPhoneSyncPage = pageMode();
+      var c = phoneContexts.search;
+      if (!c || c.epoch !== accountEpoch || !c.query || pageMode() !== 'search' || childState().enabled) return false;
+      var p = c.pager, revision = [c.epoch, c.revision, p.pagesLoaded, p.items.length].join(':');
+      if (p.busy || !p.loaded || p.error || !enteredSearch && revision === syncedPhoneRevision) return false;
+      searchPager.cancel();
+      ['params','cursor','seen'].forEach(function (key) { searchPager[key] = Object.assign({}, p[key]); });
+      ['items','buffer'].forEach(function (key) { searchPager[key] = p[key].slice(); });
+      ['more','loaded','emptyPages','pagesLoaded','error'].forEach(function (key) { searchPager[key] = p[key]; });
+      searchInput.value = c.query; activeSearchQuery = c.query; searchKind = 'keyword';
+      renderSearchResults(p.items, false); listStatus(searchPager, 'search-pagination');
+      syncedPhoneRevision = revision; c.synced = true;
+      return true;
+    }
     function fail(message) { throw new Error(message); }
     function finite(value) { return typeof value === 'number' && isFinite(value); }
     function text(value, limit) { return String(value || '').slice(0, limit || 200); }
     function currentItem() { return activePlayback && activePlayback.item || feedItems[feedIndex] || featuredItem || {}; }
     function pager() {
-      if (selection === 'parentSearch') return searchPager;
+      if (selection === 'parentSearch') return phoneContext ? phoneContext.pager : searchPager;
       if (pageMode() === 'search') return searchPager;
       if (pageMode() === 'rank') return rankPager;
       if (pageMode() === 'new' && newMode !== 'calendar') return newPager;
@@ -21,9 +50,9 @@
       if (pageMode() === 'follows' && followView === 'reservations' && reservationMode === 'online') return reservationPager;
       return null;
     }
-    function viewToken() { var p = pager(); return [accountEpoch, selection, pageMode(), p ? p.generation : 0, offset].join(':'); }
+    function viewToken() { var p = pager(); return [accountEpoch, phoneContext ? phoneContext.source : 'tv', selection, pageMode(), p ? p.generation : 0, offset].join(':'); }
     function rows() {
-      if (selection === 'parentSearch') return searchItems;
+      if (selection === 'parentSearch') return phoneContext ? phoneContext.pager.items : searchItems;
       if (selection === 'allowed') return childState().items;
       if (selection === 'favorites' || selection === 'history') {
         return visibleLibraryEntries(selection, 'all').map(function (entry) { return entry.drama; });
@@ -54,9 +83,12 @@
       return result;
     }
     function readPhoneDetail(item) {
+      var context = phoneContext;
       var d = phoneDetail = {item:item,epoch:accountEpoch,version:++phoneDetailVersion,busy:true,error:'',seasons:[],seasonsBusy:true,seasonsError:''};
-      getDetail(item).then(function(detail){if(phoneDetail!==d||d.epoch!==accountEpoch)return;d.item=Object.assign({},item,detail);d.busy=false;}).catch(function(error){if(phoneDetail===d){d.busy=false;d.error=text(error.message||'详情加载失败',300);}});
-      getSeasonCatalog(item.series_id).then(function(items){if(phoneDetail!==d||d.epoch!==accountEpoch)return;d.seasons=items;d.seasonsBusy=false;}).catch(function(error){if(phoneDetail===d){d.seasonsBusy=false;d.seasonsError=text(error.message||'系列剧加载失败',300);}});
+      if (context) context.detail = d;
+      function current() { return d.epoch === accountEpoch && (context ? context.detail === d : phoneDetail === d); }
+      getDetail(item).then(function(detail){if(!current())return;d.item=Object.assign({},item,detail);d.busy=false;}).catch(function(error){if(current()){d.busy=false;d.error=text(error.message||'详情加载失败',300);}});
+      getSeasonCatalog(item.series_id).then(function(items){if(!current())return;d.seasons=items;d.seasonsBusy=false;}).catch(function(error){if(current()){d.seasonsBusy=false;d.seasonsError=text(error.message||'系列剧加载失败',300);}});
     }
     function playbackStatus() {
       var panel = document.getElementById('player-status'), copy = document.getElementById('player-status-text');
@@ -73,9 +105,10 @@
       var list = (child.enabled && !parent ? child.items : rows()).filter(function (row) { return row && row.series_id; });
       offset = Math.min(offset, Math.max(0, Math.floor((list.length - 1) / 20) * 20));
       var result = {
+        search: phoneContext && phoneContext.query ? { query: phoneContext.query, revision: phoneContext.revision, source: phoneContext.source, synced: phoneContext.synced, loaded: phoneContext.pager.loaded, busy: phoneContext.pager.busy, error: phoneContext.pager.error, total: phoneContext.pager.items.length } : null,
         detail: detailSnapshot(command), child: child, parent: parent, version: 1, scope: accountEpoch, page: pageMode(), selection: selection === 'parentSearch' ? 'browse' : selection, view: viewToken(),
-        browse: pageMode() === 'search' && searchKind === 'browse',
-        filters: pageMode() === 'search' && searchKind === 'browse' ? filterRows.slice(0, 12).map(function (row) {
+        browse: selection !== 'parentSearch' && pageMode() === 'search' && searchKind === 'browse',
+        filters: selection !== 'parentSearch' && pageMode() === 'search' && searchKind === 'browse' ? filterRows.slice(0, 12).map(function (row) {
           return { type: text(row.type, 100), label: text(row.label, 100), value: searchFilters[row.type] || '',
             options: [{ id: '', label: '全部' }].concat(row.options || []).slice(0, 100).map(function (option) { return { id: text(option.id, 128), label: text(option.label, 100) }; }) };
         }) : [],
@@ -107,7 +140,7 @@
         caps: { playback: !!activePlayback, search: true, library: true, login: true,
           coverProxy: false, producer: false, childMode: true, upload: true }
       };
-      if (child.enabled && !parent) { result.selection = 'allowed'; result.account = { loggedIn: false }; result.filters = []; result.browse = false; result.error = ''; result.more = offset + 20 < list.length; }
+      if (child.enabled && !parent) { result.search = null; result.selection = 'allowed'; result.account = { loggedIn: false }; result.filters = []; result.browse = false; result.error = ''; result.more = offset + 20 < list.length; }
       return result;
     }
     function navigate(page) {
@@ -138,6 +171,10 @@
       buttons[index].click();
     }
     function dispatch(command) {
+      var previous = { context: phoneContext, selection: selection, offset: offset, detail: phoneDetail };
+      if (command && (command.source === 'general' || command.source === 'search')) {
+        phoneContext = contextFor(command.source); selection = phoneContext.selection; offset = phoneContext.offset; phoneDetail = phoneContext.detail;
+      }
       try {
         if (!command || typeof command !== 'object' || Array.isArray(command)) fail('命令格式错误');
         var action = command.action;
@@ -182,18 +219,18 @@
         } else if (action === 'search') {
           var query = window.HongguoSearchHistory.normalize(command.query);
           if (!query) fail('请输入不超过100字的关键词');
-          // Page entry already submits an unloaded keyword search. Supply its
-          // UI query first, then avoid a second reset/request from this command.
-          if (pageMode() !== 'search' || childState().enabled && parentAuthorized(command)) {
+          if (phoneContext) {
+            selection = 'parentSearch'; offset = 0;
+            phoneContext.query = query; phoneContext.revision++; phoneContext.synced = false;
+            phoneContext.pager.reset({ q: query });
+          } else if (pageMode() !== 'search' || childState().enabled && parentAuthorized(command)) {
             searchInput.value = query;
             selection = 'parentSearch'; offset = 0; activeSearchQuery = query; searchKind = 'keyword';
             searchPager.reset({ q: query });
-            return { ok: true, data: snapshot(command) };
+          } else {
+            searchInput.value = query; searchKind = 'keyword'; activeSearchQuery = query;
+            navigate('search'); submitSearch();
           }
-          var entrySubmits = pageMode() !== 'search' && !searchPager.loaded;
-          searchInput.value = query; searchKind = 'keyword'; activeSearchQuery = query;
-          navigate('search');
-          if (!entrySubmits) submitSearch();
         } else if (action === 'browse') {
           var entryBrowses = pageMode() !== 'search' && !searchPager.loaded;
           searchKind = 'browse'; searchInput.value = '';
@@ -297,8 +334,14 @@
             else { document.getElementById('account-code').value = command.code; accountLogin(); }
           }
         } else fail('不支持的操作');
-        return { ok: true, accepted: true, message: '已发送到电视，请查看状态', data: snapshot(command) };
+        return { ok: true, accepted: true, data: snapshot(command) };
       } catch (error) { return { ok: false, error: text(error.message || '操作失败', 300) }; }
+      finally {
+        if (phoneContext) {
+          phoneContext.selection = selection; phoneContext.offset = offset; phoneContext.detail = phoneDetail;
+          phoneContext = previous.context; selection = previous.selection; offset = previous.offset; phoneDetail = previous.detail;
+        }
+      }
     }
     function childState() { var state = window.HongguoChildPolicy ? window.HongguoChildPolicy.state() : { configured: false, enabled: false, items: [] }; state.items = (state.items || []).slice().sort(function(a,b) { return String(a.title).localeCompare(String(b.title), 'zh-CN', { numeric: true, sensitivity: 'base' }) || String(a.series_id).localeCompare(String(b.series_id)); }); return state; }
     function childAllows(item) { return !window.HongguoChildPolicy || window.HongguoChildPolicy.allows(item); }
@@ -347,18 +390,20 @@
     var listeners = [];
     function presentation() {
       var data = accountData || {}, p = pager();
-      return { detail: detailModalOpen, child: childState(), page: pageMode(), player: pageMode() === 'player', featured: featuredItem,
+      return { detail: detailModalOpen, child: childState(), page: pageMode(), rankView: typeof rankView !== 'undefined' ? rankView : 'official', player: pageMode() === 'player', featured: featuredItem,
         feed: feedItems.slice(), homeRecommendations: typeof feedPager !== 'undefined' ? feedPager.items.slice() : [],
+        homeRecommendationState: typeof feedPager !== 'undefined' ? { busy: !!feedPager.busy, error: text(feedPager.error, 500), loaded: !!feedPager.loaded } : { busy: false, error: '', loaded: false },
         history: visibleLibraryEntries('history', 'all').map(function (entry) { return Object.assign({}, entry.drama, { resume: entry.progress || entry }); }).filter(childAllows),
         favorites: visibleLibraryEntries('favorites', 'all').map(function (entry) { return entry.drama; }),
         account: { loggedIn: !!data.logged_in, name: text(data.profile && data.profile.name) },
         busy: !!(p && p.busy), error: text(p && p.error, 500),
         cinema: shell.classList.contains('is-cinema'),
-        overlay: !!(detailModalOpen || playerOptionsOpen || confirmOpen || discussionOpen ||
+        overlay: !!(typeof watchStatisticsView !== 'undefined' && watchStatisticsView && watchStatisticsView.isOpen() || detailModalOpen || playerOptionsOpen || confirmOpen || discussionOpen ||
           supportModalOpen || rankFilterOpen || detailCastOpen || scanModalOpen() || actorWorksOpen ||
           endRecommendations && endRecommendations.isOpen() || document.documentElement.classList.contains('custom-menu-open')) };
     }
     function notify() {
+      syncPhoneSearch();
       listeners.slice().forEach(function (listener) {
         try { listener(presentation()); } catch (error) { console.error('Custom presentation:', error); }
       });
@@ -368,6 +413,10 @@
       return function () { var index = listeners.indexOf(listener); if (index >= 0) listeners.splice(index, 1); };
     }
     function ui(action, arg) {
+      if(action==='retryHomeRecommendations'){
+        if(childState().enabled||pageMode()!=='recommend'||document.documentElement.getAttribute('data-custom-screen')!=='home'||feedPager.busy)return;
+        return feedPager.load(true).then(notify);
+      }
       if (['seekTo', 'comments', 'retry', 'defaultSpeed', 'defaultQuality'].indexOf(action) >= 0) {
         try {
           var video = document.getElementById('hero-video');
@@ -408,7 +457,13 @@
         if(window.HongguoCustomShell)window.HongguoCustomShell.enterPlayer();
         startPlayer(item, target, { cardLaunch: true, customDirect: true }); return { ok: true };
       }
-      if (action === 'navigate') navigate(arg);
+      if(action==='rank'){
+        if(childState().enabled)return;
+        if(arg==='radar'&&rankView!=='radar')radarView='growth';
+        rankView=arg==='radar'?'radar':'official';
+        if(pageMode()==='rank'){setRankView(rankView);if(rankView==='official'&&!rankPager.loaded)loadRank();}
+        else navigate('rank');
+      } else if (action === 'navigate') navigate(arg);
       else if (action === 'browse' || action === 'search') {
         return dispatch({ action: action === 'browse' ? 'browse' : 'navigate', page: 'search', scope: accountEpoch });
       } else if (action === 'play') startPlayer(arg, document.activeElement, { cardLaunch: true, customDirect: true });
@@ -419,7 +474,7 @@
       else if (action === 'theme' && window.HongguoCustomUI) window.HongguoCustomUI.openAppearance();
       notify();
     }
-    return { snapshot: snapshot, dispatch: dispatch, presentation: presentation,
+    return { syncPhoneSearch: syncPhoneSearch, snapshot: snapshot, dispatch: dispatch, presentation: presentation,
       focusTarget: function(){return remoteFocusTarget() || document.activeElement;},
       subscribe: subscribe, notify: notify, cover: setCover, ui: ui, pairingOpened: pairingOpened, pairingClosed: pairingClosed, childChanged: childChanged, childState: childState, returnToDetail: returnToDetail, finishDetailReturn: finishDetailReturn, resumeFromDetail: resumeFromDetail };
   }());
