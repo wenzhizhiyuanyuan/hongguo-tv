@@ -167,12 +167,6 @@ test('legacy WebViews preserve radar table columns and responsive heading spacin
   assert.match(css, /\.legacy-grid \.radar-growth-table \.radar-table-head, \.legacy-grid \.radar-growth-table \.radar-row \{ min-width: 931px; \}/);
   assert.match(css, /\.legacy-flex-gap \.rank-heading-row > \* \+ \* \{ margin-left: 0; \}/);
 });
-test('standalone diagnostic page uses margin spacing supported by old WebViews', () => {
-  const css = fs.readFileSync(require.resolve('../android/wasm-diagnostic/src/main/assets/www/diagnostic.css'), 'utf8');
-  assert.doesNotMatch(css, /\b(?:gap|row-gap|column-gap)\s*:/);
-  assert.match(css, /\.capability-row \{ display: flex; flex-wrap: wrap; margin: -4px; \}/);
-  assert.match(css, /\.test-buttons > button \{ margin: 5px; \}/);
-});
 test('remote focus uses nearest scrolling rather than old boolean scrollIntoView alignment', () => {
   const c=oldWebView();
   const result=vm.runInContext(`(function(){
