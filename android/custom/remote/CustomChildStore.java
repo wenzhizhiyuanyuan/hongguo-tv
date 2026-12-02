@@ -71,6 +71,29 @@ public final class CustomChildStore {
         } catch (Exception e) { broken = true; revoke(); return status(); }
     }
 
+    /** TV-local removal only; adding content and remote commands still require authentication. */
+    public synchronized JSONObject removeLocal(JSONArray ids) {
+        if (broken) return failure("儿童模式存储异常，操作已拒绝");
+        try {
+            if (ids == null || ids.length() == 0 || ids.length() > MAX_ITEMS) return failure("请选择要移除的剧集");
+            java.util.HashSet<String> removed = new java.util.HashSet<>();
+            for (int i = 0; i < ids.length(); i++) {
+                String id = ids.getString(i);
+                if (!id.matches("[A-Za-z0-9_-]{1,128}")) return failure("剧集编号无效");
+                removed.add(id);
+            }
+            JSONObject next = new JSONObject(state.toString());
+            JSONArray items = next.getJSONArray("items"), kept = new JSONArray();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                if (!removed.contains(item.getString("series_id"))) kept.put(item);
+            }
+            next.put("items", kept);
+            if (!save(next)) return failure("保存失败，操作已拒绝");
+            return success();
+        } catch (Exception e) { return failure("儿童列表移除失败"); }
+    }
+
     public synchronized JSONObject command(JSONObject request) {
         if (broken) return failure("儿童模式存储异常，操作已拒绝");
         try {

@@ -16,3 +16,11 @@ html.custom-child-enabled #end-recommendations,html.custom-child-enabled #actor-
 html:not(.custom-child-home) .child-parent-button{display:none!important}
 .child-home{padding-top:68px}
 .child-home h2:first-child{margin-top:0}
+
+/* Full-screen TV list with a fixed toolbar and an independently scrolling list. */
+.child-list-panel{width:100%;max-width:none;height:100%;max-height:none;border:0;border-radius:0;padding:28px 48px;text-align:left;display:flex;flex-direction:column;overflow:hidden}
+.child-list-panel .child-actions{justify-content:flex-start;flex-shrink:0}
+.child-list-panel .child-manage-list{flex:1;min-height:0;max-height:none;padding:8px;margin:8px 0;overflow-y:auto}
+.child-list-panel .child-list-row{min-height:56px;white-space:normal;word-wrap:break-word}
+.child-list-panel h2,.child-list-panel p{flex-shrink:0}
+.child-list-panel .child-message:empty{display:none}

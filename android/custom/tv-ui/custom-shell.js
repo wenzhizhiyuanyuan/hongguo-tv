@@ -203,7 +203,8 @@
       settingRow('播放时钟','关闭 / 操作时显示 / 始终显示',function(){if(window.HongguoCustomPlayback)window.HongguoCustomPlayback.openChoice('clock');});
       settingsRows.appendChild(element('p','custom-settings-note','启动后进入首页，优先继续上次观看。'));
     }else if(index===3){
-      settingRow('儿童模式 · 家长密码与片单','验证家长密码后管理儿童模式',function(){if(window.HongguoChildUI)window.HongguoChildUI.openParent();});
+      settingRow('儿童列表管理','直接移除剧集，支持批量选择',function(){if(window.HongguoChildUI)window.HongguoChildUI.openList();});
+      settingRow('儿童模式 · 家长设置','验证家长密码后切换模式或修改密码',function(){if(window.HongguoChildUI)window.HongguoChildUI.openParent();});
       if(!runtime.childState().enabled){var accountEntry=settingRow('登录与账户管理','查看当前账户及登录状态',function(){accountReturn=accountEntry;choose('account');});accountEntry.setAttribute('data-focus','custom-settings-account-entry');}
 
     }else{

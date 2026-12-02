@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var runtime, modal, body, message, pinDisplay, input, confirmButton, physicalDigits = false;
-  var pendingAdd = null;
+  var pendingAdd = null, listBatch = false, selected = {}, listScroll = 0, listIndex = 0;
   var token = '', stage = '', digits = '', firstPin = '', recovery = '', busy = false, generation = 0, initialized = false, lastSignature = '', returnFocus, wasActive = false;
   function el(tag, cls, text) { var n = document.createElement(tag); n.className = cls || ''; if (text !== undefined) n.textContent = text; return n; }
   function focus(n) { if (n) { runtime.ui('focus', n); if (n.scrollIntoView && body && body.contains(n)) n.scrollIntoView(false); } }
@@ -96,10 +96,74 @@
       [1,5,10,15,30].forEach(function(minutes){body.appendChild(button(minutes+' 分钟',function(){command({action:'childAuthDuration',token:token,minutes:minutes},manage);}));});
       body.appendChild(button('返回',manage));focus(body.querySelector('button'));
     }));
-    var items = (s.items || []).slice().sort(byTitle), list = el('div', 'child-manage-list');
-    for (var i = 0; i < items.length; i++) (function (item) { list.appendChild(button('移除 · ' + item.title, function () { command({ action: 'childRemove', token: token, id: item.series_id }, manage); })); }(items[i]));
-    body.appendChild(list); body.appendChild(button('完成', close)); focus(body.querySelector('button'));
+    body.appendChild(button('完成', close)); focus(body.querySelector('button'));
   }
+  function listPage(restore) {
+    stage = 'list'; body.className = 'child-parent-panel child-list-panel'; shell('儿童列表管理');
+    var items = (state().items || []).slice().sort(byTitle);
+    body.appendChild(el('p', '', '共 ' + items.length + ' 项 · 移除无需密码，移除后也会从儿童观看记录中隐藏'));
+    var toolbar = el('div', 'child-actions'), list = el('div', 'child-manage-list');
+    toolbar.appendChild(button(listBatch ? '退出批量选择' : '批量移除', function () {
+      if (busy) return; listScroll = list.scrollTop; listBatch = !listBatch; selected = {}; listPage(false);
+    }));
+    var removeButton;
+    function updateSelected() { if (removeButton) removeButton.textContent = '移除已选（' + Object.keys(selected).length + '）'; }
+    if (listBatch) {
+      toolbar.appendChild(button('全选', function () {
+        if (busy) return; items.forEach(function (item) { selected[String(item.series_id)] = true; });
+        listScroll = list.scrollTop; listPage(false);
+      }));
+      removeButton = button('', function () { removeItems(Object.keys(selected), list); });
+      toolbar.appendChild(removeButton); updateSelected();
+    }
+    body.appendChild(toolbar);
+    if (!items.length) list.appendChild(el('p', 'child-empty', '儿童列表为空，可在剧集详情或手机遥控页面验证家长密码后添加。'));
+    items.forEach(function (item, index) {
+      var id = String(item.series_id), row = button('', function () {
+        if (busy) return; listIndex = index; listScroll = list.scrollTop;
+        if (listBatch) { if (selected[id]) delete selected[id]; else selected[id] = true; updateRow(); updateSelected(); }
+        else removeItems([id], list);
+      }, 'child-action child-list-row');
+      function updateRow() {
+        row.textContent = (listBatch ? (selected[id] ? '☑ ' : '☐ ') : '移除 · ') + (item.title || '未命名剧集');
+        if (listBatch) { row.setAttribute('role', 'checkbox'); row.setAttribute('aria-checked', String(!!selected[id])); }
+      }
+      updateRow(); list.appendChild(row);
+    });
+    body.appendChild(list); list.scrollTop = listScroll;
+    var rows = list.querySelectorAll('button');
+    focus(restore && rows.length ? rows[Math.min(listIndex, rows.length - 1)] : toolbar.querySelector('button'));
+    list.scrollTop = listScroll;
+  }
+  function removeItems(ids, list) {
+    if (busy) return;
+    if (!ids.length) { notice('请先选择要移除的剧集'); return; }
+    listScroll = list.scrollTop;
+    function remove() {
+      command({ action: 'childRemoveLocal', ids: ids }, function () { selected = {}; listPage(true); });
+    }
+    var items = state().items || [];
+    if (items.length && items.every(function (item) { return ids.indexOf(String(item.series_id)) >= 0; })) {
+      stage = 'list-confirm'; shell('清空儿童列表？');
+      body.appendChild(el('p', '', '移除后儿童列表将为空，重新添加需要验证家长密码。'));
+      body.appendChild(button('取消', function () { if (!busy) listPage(true); }));
+      body.appendChild(button('确认移除', remove)); focus(body.querySelector('button'));
+    } else remove();
+  }
+  function openList() {
+    if (!initialized || modal) return;
+    returnFocus = document.activeElement; token = ''; generation++; listBatch = false; selected = {}; listScroll = 0; listIndex = 0;
+    modal = el('div', 'child-parent-overlay'); modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true'); modal.setAttribute('aria-label', '儿童列表管理');
+    body = el('section'); modal.appendChild(body); document.body.appendChild(modal); listPage(false);
+  }
+  function back() {
+    if (stage === 'list-confirm') { if (!busy) listPage(true); }
+    else if (stage === 'list' && listBatch) {
+      listScroll = body.querySelector('.child-manage-list').scrollTop;
+      listBatch = false; selected = {}; listPage(true);
+    } else close();
+  }
+
   function openSettings() {
     if (!initialized || modal) return;
     returnFocus = document.activeElement; token = ''; generation++; stage = 'settings';
@@ -135,7 +199,7 @@
   function beforeKey(key, repeat) {
     if (!initialized) return false;
     if (modal) {
-      if (key === 'Escape' || key === 'Back' || key === 'BrowserBack') { if (!repeat) close(); return true; }
+      if (key === 'Escape' || key === 'Back' || key === 'BrowserBack') { if (!repeat) back(); return true; }
       if (repeat) return true;
       if (key === 'Backspace' || key === 'Delete' || key === 'DEL') { if (stage === 'recover') { if (document.activeElement === input) return false; if (!busy) input.value = input.value.slice(0, -1); return true; } erase(); return true; }
       if (/^\d$/.test(key) && pinDisplay) { physicalDigits=true;digit(key); return true; }
@@ -145,10 +209,10 @@
     }
     return false;
   }
-  function beforeBack() { if (modal) { close(); return true; } return false; }
+  function beforeBack() { if (modal) { back(); return true; } return false; }
   function init() {
     if (initialized) return; runtime = window.HongguoCustomRuntime; if (!runtime || !runtime.childState) return; initialized = true;
     if (runtime.subscribe) runtime.subscribe(render); render();
   }
-  window.HongguoChildUI = { init: init, render: render, openParent: openParent, openAdd: openAdd, beforeKey: beforeKey, beforeBack: beforeBack };
+  window.HongguoChildUI = { init: init, render: render, openParent: openParent, openList: openList, openAdd: openAdd, beforeKey: beforeKey, beforeBack: beforeBack };
 }());

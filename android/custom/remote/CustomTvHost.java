@@ -210,6 +210,7 @@ public final class CustomTvHost {
             JSONObject command = new JSONObject(json);
             JSONObject result;
             if ("childEnd".equals(command.optString("action"))) { child.revoke(); result = object("ok", true, "data", child.status()); }
+            else if ("childRemoveLocal".equals(command.optString("action"))) result = child.removeLocal(command.optJSONArray("ids"));
             else result = child.command(command);
             main.post(() -> webView.evaluateJavascript("window.HongguoCustomRuntime && window.HongguoCustomRuntime.childChanged()", null));
             return result.toString();
