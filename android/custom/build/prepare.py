@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ OWNER = 'hongguo-android-custom-v1'
 APP = 'core/cmd/hongguotv/ui/app.js'
 INDEX = 'core/cmd/hongguotv/ui/index.html'
 JAVA = 'android/app/src/main/java/rocks/aston/hongguotv/MainActivity.java'
+VERSION_FILE = Path(__file__).with_name('release-version.json')
 
 
 def replace_once(text, anchor, replacement):
@@ -23,6 +25,18 @@ def replace_once(text, anchor, replacement):
     if count != 1:
         raise ValueError('Upstream integration anchor count changed: %r (expected 1, got %d)' % (anchor[:100], count))
     return text.replace(anchor, replacement, 1)
+
+
+def custom_version():
+    """Read the custom release version; upstream sources stay untouched."""
+    data = json.loads(VERSION_FILE.read_text())
+    version = data.get('versionName')
+    code = data.get('versionCode')
+    if not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+        raise ValueError('Invalid custom versionName: ' + repr(version))
+    if isinstance(code, bool) or not isinstance(code, int) or code <= 0:
+        raise ValueError('Invalid custom versionCode: ' + repr(code))
+    return version, code
 
 
 def transforms(root):
@@ -148,6 +162,13 @@ def transforms(root):
     java = replace_once(java, '                    appUpdater.start();\n', '')
     gradle_path = 'android/app/build.gradle'
     gradle = replace_once((root / gradle_path).read_text(), 'dependencies {', 'dependencies {\n    implementation "com.google.zxing:core:3.5.3"')
+    version, version_code = custom_version()
+    declared_version = re.search(r'def appVersion = "[^"]+"', gradle)
+    declared_code = re.search(r'^[ \t]*versionCode \d+$', gradle, re.MULTILINE)
+    if not declared_version or not declared_code:
+        raise ValueError('Upstream Android version declaration changed.')
+    gradle = replace_once(gradle, declared_version.group(0), 'def appVersion = "%s"' % version)
+    gradle = replace_once(gradle, declared_code.group(0), '    versionCode %d' % version_code)
     manifest_path = 'android/app/src/main/AndroidManifest.xml'
     manifest = replace_once((root / manifest_path).read_text(), '    <application', '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application')
     manifest = replace_once(manifest, '            android:name=".MainActivity"', '            android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"')

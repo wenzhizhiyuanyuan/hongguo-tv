@@ -43,6 +43,6 @@ python3 -m unittest discover -s android/custom/build -p 'test_*.py'
 
 儿童模式、手机家长管理、ZIP 本地更新及 Android 专用解码/自动画质策略已接入。完整状态和未实现项见 `docs/superpowers/plans/2026-11-29-customization-gap-implementation.md`。APK 必须包含定制界面及其依赖的 A Core/原生播放器，并非只打包定制源码。`playback_hooks.py` 只转换生成副本，精确锚点不匹配时中止，不覆盖上游源码。
 
-定制 APK 文件名为 `hongguo-ui-a.b.c.apk`，例如 `hongguo-ui-0.2.186.apk`。版本从 Gradle `output-metadata.json` 的 `versionName` 读取，文件名省略 `-debug` 等后缀；实际应用版本及签名不变。standard/mpv、debug/release 继续放在各自输出目录，分发时请确认所在目录，避免同名覆盖。构建脚本同步更新输出元数据和构建清单；版本格式错误或目标重名时停止。
+定制 APK 文件名为 `hongguo-tv-ui-a.b.c.apk`，例如 `hongguo-tv-ui-0.2.187.apk`。版本从 Gradle `output-metadata.json` 的 `versionName` 读取，文件名省略 `-debug` 等后缀；实际应用版本由生成副本决定，签名不变。standard/mpv、debug/release 继续放在各自输出目录，分发时请确认所在目录，避免同名覆盖。构建脚本同步更新输出元数据和构建清单；版本格式错误或目标重名时停止。
 
-版本含义建议：a 为不兼容的大改版，b 为向后兼容的新功能，c 为修复。当前仍沿用 A 的版本号，不因重命名而自动递增；Android 覆盖升级另外要求 `versionCode` 严格递增，不能只改文件名。
+版本含义建议：a 为不兼容的大改版，b 为向后兼容的新功能，c 为修复。定制包版本由同目录 `release-version.json` 指定，准备阶段只覆盖生成副本中的 `appVersion` 与 `versionCode`，不修改上游 `android/app/build.gradle`，避免与主线同步冲突。Android 覆盖升级要求 `versionCode` 严格递增，升小版本时两者都要递增，不能只改文件名。
