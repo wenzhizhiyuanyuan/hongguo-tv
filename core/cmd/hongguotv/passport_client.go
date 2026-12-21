@@ -148,8 +148,8 @@ func (c *passportClient) requestWithSignatureHeaders(ctx context.Context, path, 
 	if resp.StatusCode != 200 {
 		return nil, newPassportHTTPError(resp)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
-	if err != nil || len(b) > 4<<20 {
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20+1))
+	if err != nil || len(b) > 10<<20 {
 		return nil, errors.New("红果账号响应读取失败")
 	}
 	if len(b) == 0 {
