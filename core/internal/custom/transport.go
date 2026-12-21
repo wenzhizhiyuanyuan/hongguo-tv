@@ -72,8 +72,13 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	key := trialKey(req, body)
 	trial := state.trial(key)
 
+	// allowNative：总开关与该接口开关都开启时才允许尝试外置签名 B；
+	// 关闭时固定走内置 A，且不改动全局 prefer，避免影响其它接口。
+	allowNative := state.pathEnabled(path)
 	prefer := state.preferChar()
-	if prefer == 'B' && !nativeUsable() {
+	if !allowNative {
+		prefer = 'A'
+	} else if prefer == 'B' && !nativeUsable() {
 		state.setPrefer('A')
 		prefer = 'A'
 	}
@@ -179,7 +184,9 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	lastResp = first.resp
 	lastFailed = prefer
 	if !first.empty {
-		state.setPrefer(first.used)
+		if allowNative {
+			state.setPrefer(first.used)
+		}
 		r := takeLast()
 		return r, nil
 	}
@@ -268,6 +275,10 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	}
 
 	if prefer == 'A' {
+		// 该接口未启用外置签名：只用内置 A，不尝试 B，也不改 prefer。
+		if !allowNative {
+			return takeLast(), nil
+		}
 		// A 空：native 可用且本集未试过 B → 切 B 重发一次。
 		if nativeUsable() && !trial.alreadyTried('B') {
 			if trial.budgetExceeded() {

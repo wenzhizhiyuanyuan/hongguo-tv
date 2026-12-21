@@ -108,6 +108,10 @@ type runtimeState struct {
 
 	configMu sync.RWMutex
 	dataDir  string
+
+	cfgMu     sync.RWMutex
+	cfg       signerConfig
+	cfgLoaded bool
 }
 
 func newRuntimeState() *runtimeState {
@@ -210,30 +214,38 @@ func (s *runtimeState) trial(key string) *trialInfo {
 
 // ---- 白名单 ----
 
+// whitelistEntry 描述一个受控上游接口；DefaultNative 为该接口的外置签名默认开关。
+type whitelistEntry struct {
+	Path          string
+	Hosts         []string
+	DefaultNative bool
+}
+
+// whitelistEntries 顺序即调试设置页展示顺序。
+// 实测：video_detail/v1 与 video_tab 外置签名有效，默认开；其余默认关（preload 与
+// multi_video_detail/player/v1 实测外置无效，multi_video_model 两条未验证）。
+var whitelistEntries = []whitelistEntry{
+	{Path: "/novel/player/multi_video_detail/preload/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
+	{Path: "/novel/player/video_detail/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
+	{Path: "/novel/player/multi_video_detail/player/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
+	{Path: "/novel/player/multi_video_model/v1/", Hosts: []string{"api5-normal-lq.fqnovel.com", "api5-normal-hl.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"}},
+	{Path: "/novel/player/multi_video_model/player/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com", "api5-normal-sinfonlinea.fqnovel.com"}},
+	{Path: "/reading/bookapi/video_tab/multi_video_model/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
+}
+
 // whitelist 按上游 URL 的 host + path 精确匹配（忽略 scheme）。
 var whitelist = buildWhitelist()
 
 func buildWhitelist() map[string]map[string]struct{} {
-	entries := []struct {
-		hosts []string
-		path  string
-	}{
-		{[]string{"api5-normal-sinfonlineb.fqnovel.com"}, "/novel/player/multi_video_detail/preload/v1"},
-		{[]string{"api5-normal-sinfonlineb.fqnovel.com"}, "/novel/player/video_detail/v1/"},
-		{[]string{"api5-normal-sinfonlineb.fqnovel.com"}, "/novel/player/multi_video_detail/player/v1"},
-		{[]string{"api5-normal-lq.fqnovel.com", "api5-normal-hl.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"}, "/novel/player/multi_video_model/v1/"},
-		{[]string{"api5-normal-sinfonlineb.fqnovel.com", "api5-normal-sinfonlinea.fqnovel.com"}, "/novel/player/multi_video_model/player/v1"},
-		{[]string{"api5-normal-sinfonlineb.fqnovel.com"}, "/reading/bookapi/video_tab/multi_video_model/v1/"},
-	}
 	out := map[string]map[string]struct{}{}
-	for _, entry := range entries {
-		for _, host := range entry.hosts {
+	for _, entry := range whitelistEntries {
+		for _, host := range entry.Hosts {
 			paths, ok := out[host]
 			if !ok {
 				paths = map[string]struct{}{}
 				out[host] = paths
 			}
-			paths[entry.path] = struct{}{}
+			paths[entry.Path] = struct{}{}
 		}
 	}
 	return out
@@ -246,6 +258,15 @@ func whitelistedHostPath(host, path string) bool {
 	}
 	_, hit := paths[path]
 	return hit
+}
+
+func knownWhitelistPath(path string) bool {
+	for _, entry := range whitelistEntries {
+		if entry.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- 同集 key ----
