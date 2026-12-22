@@ -24,6 +24,7 @@
     searchHotTabs: '.search-hot-tab',
     searchHotItems: '.search-hot-item',
     searchScan: '.search-scan-action',
+    aiSearchModal: '#ai-search-input, .ai-search-modal-action',
     searchFilters: '.search-filter, .filter-toggle',
     searchResults: '.search-result-card',
     listRetry: '.list-retry',
@@ -47,6 +48,7 @@
     newTabs: '.new-tab',
     newFilters: '.new-filter',
     newItems: '.new-card',
+    newReservationItems: '.new-reservation-row',
     calendarDays: '.calendar-day',
     calendarItems: '.calendar-row',
     reservationTabs: '.reservation-tab',
@@ -338,6 +340,7 @@
   var newPage = document.getElementById('new-page');
   var newGrid = document.getElementById('new-grid');
   var calendarList = document.getElementById('calendar-list');
+  var newReservationList = document.getElementById('new-reservation-list');
   var dateStrip = document.getElementById('new-date-strip');
   var rankItems = [];
   var newItems = [];
@@ -345,6 +348,9 @@
   var newGender = 'all';
   var calendarDate = '';
   var calendarSchema = null;
+  var reservationRankStateRequest = null;
+  var reservationRankStateGeneration = 0;
+  var reservationRankStateKnown = false;
   var rankOptions = [];
   var rankSelection = { rank: 'all', rank_sub: 'ranklist_hot_play_sc', rank_panel: '' };
   var rankFilterOpen = false;
@@ -696,6 +702,7 @@
   var rankPager = createListPager('/api/v1/lists/rank', rankList, '.rank-row', 'rank-pagination', renderRank, function (data, pager) { if (!pager.loaded) renderRankSelectors(data.ranks); });
   var newPager = createListPager('/api/v1/lists/new', newGrid, '.new-card', 'new-pagination', renderNew);
   var calendarPager = createListPager('/api/v1/lists/calendar', calendarList, '.calendar-row', 'calendar-pagination', function (items, append) { renderPublications(items, append, false); }, function (data) { renderCalendarDays(data.calendar); });
+  var reservationRankPager = createListPager('/api/v1/lists/reservation-rank', newReservationList, '.new-reservation-row', 'new-reservation-pagination', renderReservationRank);
   var reservationPager = createListPager('/api/v1/lists/reservations', document.getElementById('reservation-list'), '.reservation-row', 'reservation-pagination', function (items, append) { renderPublications(items, append, true); }, reservationMetadata);
   var libraryPager = createListPager('', document.getElementById('library-grid'), '.library-card', 'library-pagination', function () { renderLibrary(true); });
   var feedPager = createListPager('/api/v1/lists/recommend', null, '.hero-feed-focus', '', function (items, append) {
@@ -714,7 +721,7 @@
   });
   discussionPager.container = document.getElementById('discussion-list'); discussionPager.selector = '.discussion-item'; discussionPager.statusID = 'discussion-pagination';
   var followPager = createListPager('/api/v1/follow', followGrid, '.follow-card', 'follow-pagination', renderFollow);
-  var allPagers = [searchPager, rankPager, newPager, calendarPager, reservationPager, libraryPager, feedPager, followPager, discussionPager];
+  var allPagers = [searchPager, rankPager, newPager, calendarPager, reservationRankPager, reservationPager, libraryPager, feedPager, followPager, discussionPager];
 
   function visiblePager() {
     if (discussionOpen) {
@@ -725,7 +732,7 @@
     if (detailModalOpen || (typeof actorWorksOpen !== 'undefined' && actorWorksOpen) || confirmOpen || playerOptionsOpen) return null;
     if (pageMode() === 'search') return searchPager;
     if (pageMode() === 'rank') return rankPager;
-    if (pageMode() === 'new') return newMode === 'calendar' ? calendarPager : newPager;
+    if (pageMode() === 'new') return newMode === 'calendar' ? calendarPager : newMode === 'reservation' ? reservationRankPager : newPager;
     if (pageMode() === 'follows') return followView === 'notifications' ? null : followView === 'reservations' ? reservationPager : followPager;
     if (pageMode() === 'history' && typeof watchStatisticsView !== 'undefined' && watchStatisticsView && watchStatisticsView.isOpen()) return null;
     if (isLibraryPage()) return libraryPager;
@@ -1202,6 +1209,10 @@
   }
 
   function scanModalOpen() { return searchScanOpen || danmakuScanOpen; }
+  function aiSearchModalOpen() {
+    var modal = document.getElementById('ai-search-modal');
+    return !!(modal && !modal.classList.contains('is-hidden'));
+  }
 
   function focusables(selector) {
     return Array.prototype.filter.call(document.querySelectorAll(selector || focusSelector), focusVisible);
@@ -1219,6 +1230,7 @@
     else if (detailCastOpen) { if (!element.closest('#detail-cast-modal')) return false; }
     else if (confirmOpen) { if (!element.closest('#confirm-modal')) return false; }
     else if (typeof playbackCommandMenuOpen !== 'undefined' && playbackCommandMenuOpen) { if (!element.closest('#playback-command-menu')) return false; }
+    else if (typeof aiSearchModalOpen === 'function' && aiSearchModalOpen()) { if (!element.closest('#ai-search-modal')) return false; }
     else if (playerOptionsOpen) { if (!element.closest('#player-options')) return false; }
     else if (discussionOpen) { if (!element.closest('#discussion-panel')) return false; }
     else if (endRecommendations && endRecommendations.isOpen()) { if (!element.closest('#end-recommendations')) return false; }
@@ -1308,6 +1320,7 @@
     if (element.id === 'control-progress') return 'timeline';
     if (element.classList.contains('control-button')) return 'controls';
     if (element.id === 'search-input') return 'searchInput';
+    if (element.id === 'ai-search-input' || element.classList.contains('ai-search-modal-action')) return 'aiSearchModal';
     if (element.classList.contains('search-action')) return 'searchActions';
     if (element.classList.contains('filter-toggle')) return 'searchFilters';
     if (element.classList.contains('search-filter')) return 'searchFilters';
@@ -1316,6 +1329,7 @@
     if (element.classList.contains('rank-panel')) return 'rankPanels';
     if (element.classList.contains('rank-filter-toggle')) return 'rankFilters';
     if (element.classList.contains('reservation-row')) return 'reservationItems';
+    if (element.classList.contains('new-reservation-row')) return 'newReservationItems';
     if (element.classList.contains('publication-action')) return 'publicationActions';
     if (element.classList.contains('rank-tab')) return 'rankTabs';
     if (element.classList.contains('rank-view-tab')) return 'rankViews';
@@ -1402,7 +1416,10 @@
         (!previous || previous === document.body || !isFocusTarget(previous))) {
       previous = remoteFocusTarget() || previous;
     }
-    if (previous && previous.tagName === 'INPUT' && element.tagName !== 'INPUT' && window.HongguoTVInput) window.HongguoTVInput.finishEditing();
+    if (previous && (previous.tagName === 'INPUT' || previous.tagName === 'TEXTAREA') &&
+        element.tagName !== 'INPUT' && element.tagName !== 'TEXTAREA' && window.HongguoTVInput) {
+      window.HongguoTVInput.finishEditing();
+    }
     element.focus();
     markFocus(element);
     if (zoneOf(element) === 'sidebar') revealSidebarFocus(element);
@@ -1488,7 +1505,7 @@
   }
 
   function firstSearchAction() {
-    return firstVisible('.search-submit') || firstVisible('#search-scan');
+    return firstVisible('.search-submit') || firstVisible('#search-scan') || firstVisible('#search-ai');
   }
 
   function firstSearchDiscovery() {
@@ -1501,10 +1518,14 @@
   }
 
   function aboveSearchDiscovery() { return firstVisible('.search-history-action') || firstSearchAction() || searchInput; }
-  function belowSearchDiscovery() { return firstSearchFilter() || firstSearchResult() || firstVisible('#search-pagination .list-retry') || firstSearchAction(); }
+  function belowSearchDiscovery() { return firstSearchAiReset() || firstSearchFilter() || firstSearchResult() || firstVisible('#search-pagination .list-retry') || firstSearchAction(); }
 
   function firstSearchResult() {
     return firstVisible('.search-result-card');
+  }
+
+  function firstSearchAiReset() {
+    return firstVisible('.ai-search-reset');
   }
 
   function firstRankTab() { return firstVisible('.rank-tab'); }
@@ -1524,6 +1545,7 @@
   function firstNewTab() { return firstVisible('.new-tab'); }
   function firstNewFilter() { return firstVisible('.new-filter'); }
   function firstNewCard() { return firstVisible('.new-card'); }
+  function firstNewReservationRow() { return firstVisible('.new-reservation-row'); }
   function firstCalendarDay() { return firstVisible('.calendar-day.is-active') || firstVisible('.calendar-day'); }
   function firstCalendarRow() { return firstVisible('.calendar-row'); }
 
@@ -1687,6 +1709,24 @@
   function moveFrom(current, direction) {
     if (coreConnectionModalOpen) return moveCoreConnectionFocus(current, direction);
     if (scanModalOpen()) return direction === 'left' || direction === 'right' ? moveWithinZone('searchScan', current, direction) : null;
+    if (typeof aiSearchModalOpen === 'function' && aiSearchModalOpen()) {
+      if (!current || !current.closest || !current.closest('#ai-search-modal')) return firstVisible('#ai-search-input');
+      if (current.id === 'ai-search-input') {
+        if (direction === 'down' || direction === 'right') return document.getElementById('ai-search-submit');
+        return null;
+      }
+      if (current.id === 'ai-search-submit') {
+        if (direction === 'left' || direction === 'up') return document.getElementById('ai-search-input');
+        if (direction === 'right') return document.getElementById('ai-search-cancel');
+        return null;
+      }
+      if (current.id === 'ai-search-cancel') {
+        if (direction === 'left') return document.getElementById('ai-search-submit');
+        if (direction === 'up') return document.getElementById('ai-search-input');
+        return null;
+      }
+      return null;
+    }
     if (typeof accountCountryModalOpen !== 'undefined' && accountCountryModalOpen) {
       if (current.id === 'account-country-close') return direction === 'down' ? document.querySelector('.account-country-item.is-selected') || firstVisible('.account-country-item') : null;
       if (direction === 'up') return moveWithinZone('accountCountryItems', current, direction) || document.getElementById('account-country-close');
@@ -1798,9 +1838,16 @@
       return null;
     }
     if (zone === 'searchActions') {
+      if (current.classList.contains('ai-search-reset')) {
+        if (direction === 'up') return firstSearchAction() || searchInput;
+        if (direction === 'down') return firstSearchResult() || firstVisible('#search-pagination .list-retry') || current;
+      }
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? searchInput : null);
       if (direction === 'up') return searchInput;
-      if (direction === 'down') return firstVisible('.search-history-action') || firstSearchDiscovery() || firstSearchFilter() || firstSearchResult() || firstVisible('#search-pagination .list-retry');
+      if (direction === 'down') {
+        return firstSearchAiReset() || firstVisible('.search-history-action') || firstSearchDiscovery() ||
+          firstSearchFilter() || firstSearchResult() || firstVisible('#search-pagination .list-retry');
+      }
       return null;
     }
     if (zone === 'searchHistory') {
@@ -1837,7 +1884,8 @@
         var resultTarget = moveGrid('.search-result-card', current, direction);
         return resultTarget || (direction === 'left' ? activeSidebar() : null);
       }
-      if (direction === 'up') return moveGrid('.search-result-card', current, direction) || lastSearchFilter() || lastSearchDiscovery() || firstVisible('.search-history-action') || searchInput;
+      if (direction === 'up') return moveGrid('.search-result-card', current, direction) || firstSearchAiReset() ||
+        lastSearchFilter() || lastSearchDiscovery() || firstVisible('.search-history-action') || searchInput;
       if (direction === 'down') return moveGrid('.search-result-card', current, direction) || listBoundary(searchPager, current, direction);
       return null;
     }
@@ -1860,11 +1908,13 @@
       if (!row) return direction === 'left' || direction === 'up' ? firstVisible('.reservation-tab.is-active') : null;
       if (direction === 'left') return row;
       if (direction === 'up' || direction === 'down') {
+        var newReservations = row.classList.contains('new-reservation-row');
         var reservations = row.classList.contains('reservation-row');
-        var selector = reservations ? '.reservation-row' : '.calendar-row';
+        var selector = newReservations ? '.new-reservation-row' : reservations ? '.reservation-row' : '.calendar-row';
+        var pager = newReservations ? reservationRankPager : reservations ? reservationPager : calendarPager;
         return moveGrid(selector, row, direction) || (direction === 'down'
-          ? listBoundary(reservations ? reservationPager : calendarPager, row, direction, current)
-          : firstVisible(reservations ? '.reservation-tab.is-active' : '.calendar-day.is-active'));
+          ? listBoundary(pager, row, direction, current)
+          : newReservations ? firstVisible('.new-tab[data-new-mode="reservation"]') : firstVisible(reservations ? '.reservation-tab.is-active' : '.calendar-day.is-active'));
       }
       return null;
     }
@@ -2226,13 +2276,13 @@
     if (zone === 'newTabs') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : firstNewFilter());
       if (direction === 'up') return activeSidebar();
-      if (direction === 'down') return firstNewFilter() || (newMode === 'calendar' ? firstCalendarDay() : firstNewCard());
+      if (direction === 'down') return firstNewFilter() || (newMode === 'calendar' ? firstCalendarDay() : newMode === 'reservation' ? firstNewReservationRow() : firstNewCard());
       return null;
     }
     if (zone === 'newFilters') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? firstVisible('.new-tab.is-active') : null);
       if (direction === 'up') return firstNewTab();
-      if (direction === 'down') return newMode === 'calendar' ? firstCalendarDay() : firstNewCard();
+      if (direction === 'down') return newMode === 'calendar' ? firstCalendarDay() : newMode === 'reservation' ? firstNewReservationRow() : firstNewCard();
       return null;
     }
     if (zone === 'newItems') {
@@ -2250,6 +2300,13 @@
     if (zone === 'calendarItems') {
       if (direction === 'up') return moveWithinZone(zone, current, direction) || firstCalendarDay();
       if (direction === 'down') return moveWithinZone(zone, current, direction) || listBoundary(calendarPager, current, direction);
+      if (direction === 'right') return current.querySelector('.publication-action');
+      if (direction === 'left') return activeSidebar();
+      return null;
+    }
+    if (zone === 'newReservationItems') {
+      if (direction === 'up') return moveWithinZone(zone, current, direction) || firstVisible('.new-tab[data-new-mode="reservation"]');
+      if (direction === 'down') return moveWithinZone(zone, current, direction) || listBoundary(reservationRankPager, current, direction);
       if (direction === 'right') return current.querySelector('.publication-action');
       if (direction === 'left') return activeSidebar();
       return null;
@@ -2411,8 +2468,23 @@
           event.preventDefault(); event.stopPropagation(); return;
         }
       }
+      if (current.id === 'ai-search-input') {
+        if (key === 'Escape') {
+          handleBack();
+          event.preventDefault(); event.stopPropagation(); return;
+        }
+        var aiTarget = null;
+        if (key === 'ArrowDown' || key === 'ArrowRight') aiTarget = moveFrom(current, key === 'ArrowDown' ? 'down' : 'right');
+        if (aiTarget) {
+          goFocus(aiTarget);
+          event.preventDefault(); event.stopPropagation(); return;
+        }
+      }
       if (key !== 'Enter') return;
       if (current.id === 'search-input') submitSearch();
+      else if (current.id === 'ai-search-input') {
+        if (window.HongguoAiSearch && typeof window.HongguoAiSearch.submit === 'function') window.HongguoAiSearch.submit();
+      }
       else if (current.id === 'account-phone') accountSendCode();
       else if (current.id === 'account-code') accountLogin();
       else return;
@@ -2447,6 +2519,12 @@
       }
       if (current && current.id === 'search-input') {
         submitSearch();
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (current && current.id === 'ai-search-input') {
+        if (window.HongguoAiSearch && typeof window.HongguoAiSearch.submit === 'function') window.HongguoAiSearch.submit();
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -2708,9 +2786,10 @@
     if (!followNotificationList) return;
     followNotificationList.innerHTML = '';
     if (!followNotificationItems.length) {
-      var empty = document.createElement('div'); empty.className = 'follow-notification-empty';
-      empty.textContent = accountData && accountData.logged_in ? uiText('ui.noUpdateNotifications', '暂无更新提醒') : uiText('follow.notificationLogin', '登录红果账号后查看更新提醒。');
-      followNotificationList.appendChild(empty); return;
+      var logged = accountData && accountData.logged_in;
+      renderRecordEmpty(followNotificationList, logged ? uiText('ui.noUpdateNotifications', '暂无更新提醒') : uiText('follow.notificationLogin', '登录红果账号后查看更新提醒。'), '', 'bell');
+      followNotificationList.firstChild.classList.add('follow-notification-empty');
+      return;
     }
     followNotificationItems.slice().reverse().forEach(function (item) {
       var drama = Object.assign({}, item.drama || {}, { series_id: (item.drama && item.drama.series_id) || item.series_id, title: (item.drama && item.drama.title) || item.title });
@@ -3592,6 +3671,10 @@
   function handleBack() {
     var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement;
     if (coreConnectionModalOpen) { closeCoreConnectionModal(true); return true; }
+    if (typeof aiSearchModalOpen === 'function' && aiSearchModalOpen()) {
+      if (window.HongguoAiSearch && typeof window.HongguoAiSearch.close === 'function') window.HongguoAiSearch.close();
+      return true;
+    }
     if (autoCinemaCandidate) cancelPendingAutoCinema();
     if (endRecommendations && endRecommendations.close(true)) return true;
     if (searchSuggestionOpen) { closeSearchSuggestions(true); return true; }
@@ -3644,6 +3727,7 @@
     if (accountQR && accountQR.snapshot().active) cancelAccountQR(false);
     if (typeof closePlaybackCommandMenu === 'function') closePlaybackCommandMenu(false);
     if (typeof closePlaybackMenuHint === 'function') closePlaybackMenuHint();
+    if (typeof aiSearchModalOpen === 'function' && aiSearchModalOpen() && window.HongguoAiSearch && typeof window.HongguoAiSearch.close === 'function') window.HongguoAiSearch.close();
     if (searchScanOpen) closeSearchScan(true);
     if (typeof danmakuScanOpen !== 'undefined' && danmakuScanOpen) closeDanmakuScan(false);
     if (accountKeypadOpen()) numericKeypad.close('background');
@@ -3717,7 +3801,7 @@
     pendingAccountHomeProgram = null;
     startPlayer({ series_id: program.series_id, title: program.title, intro: '', cover: '' }, null, { cardLaunch: !!program.cardLaunch });
   }
-  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); }, openHomeProgram: openHomeProgram };
+  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); else if (current && current.id === 'ai-search-input') goFocus(document.getElementById('ai-search-submit')); }, openHomeProgram: openHomeProgram };
 
   function miniPlayerState() {
     var video = document.getElementById('hero-video');
@@ -4011,8 +4095,6 @@
         tab.setAttribute('aria-selected', String(selected));
       });
     }
-    var storageLabel = libraryData.owner_id ? uiText('ui.accountCloud', '当前账号 · 云同步') : uiText('ui.localOnly', '保存在本机');
-    document.getElementById('library-hint').textContent = storageLabel + (kind === 'history' ? uiText('ui.autoSaveProgress', ' · 自动记住集数和进度') : '');
     var filter = kind === 'history' ? historyFilter : 'all';
     document.getElementById('history-filters').classList.toggle('is-hidden', kind !== 'history');
     document.getElementById('library-type-filters').classList.toggle('is-hidden', kind === 'history');
@@ -4173,6 +4255,9 @@
       resetSeasonCatalog();
       reservationOverrides = Object.create(null);
       reservationCounts = { online: null, upcoming: null }; updateReservationCounts({});
+      reservationRankStateGeneration++;
+      reservationRankStateRequest = null;
+      reservationRankStateKnown = false;
       resetSeriesPanel();
       if (detailModalOpen && detailTab === 'series') { loadSeriesSeasons(); goFocus(document.getElementById('detail-tab-series')); }
       if (confirmOpen) closeConfirmation();
@@ -4184,9 +4269,9 @@
       if (pageMode() === 'follows' && followView === 'reservations') renderReservations(reservationMode);
       else if (pageMode() === 'follows') {
         if (data.logged_in) followPager.reset({});
-        else renderMessage(followGrid, 'list-empty', uiText('ui.followLogin', '登录红果账号后查看追更。'));
+        else renderRecordEmpty(followGrid, uiText('ui.followLogin', '登录红果账号后查看追更。'), '', 'bell');
       }
-      else if (pageMode() === 'new') { if (newMode === 'calendar') loadCalendar(); else loadNew(); }
+      else if (pageMode() === 'new') { if (newMode === 'calendar') loadCalendar(); else if (newMode === 'reservation') loadReservationRank(); else loadNew(); }
       else if (pageMode() === 'rank') loadRank();
       else if (pageMode() === 'search') { if (searchKind === 'keyword') submitSearch(); else loadBrowse(false, !filterRows.length); }
       else if (pageMode() === 'recommend') loadCatalog(activeChannel().textContent);
@@ -7013,6 +7098,29 @@
     container.appendChild(empty);
   }
 
+  function renderRecordEmpty(container, title, copy, icon) {
+    container.innerHTML = '';
+    var empty = document.createElement('div');
+    empty.className = 'record-empty-state list-record-empty';
+    var mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    mark.setAttribute('aria-hidden', 'true');
+    var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    var symbol = '#icon-' + (icon || 'history');
+    use.setAttribute('href', symbol);
+    use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', symbol);
+    mark.appendChild(use);
+    var heading = document.createElement('strong');
+    heading.textContent = title;
+    empty.appendChild(mark);
+    empty.appendChild(heading);
+    if (copy) {
+      var detail = document.createElement('p');
+      detail.textContent = copy;
+      empty.appendChild(detail);
+    }
+    container.appendChild(empty);
+  }
+
   function renderRankSelectors(data) {
     if (!data || !data.length) return;
     rankOptions = data;
@@ -7540,7 +7648,8 @@
   function renderFollow(items, append) {
     if (!append) followGrid.innerHTML = '';
     if (!followPager.items.length && !followPager.busy) {
-      renderMessage(followGrid, 'list-empty', accountData && accountData.logged_in ? uiText('ui.followEmpty', '还没有追更中的短剧。') : uiText('ui.followLogin', '登录红果账号后查看追更。'));
+      var logged = accountData && accountData.logged_in;
+      renderRecordEmpty(followGrid, logged ? uiText('ui.followEmpty', '还没有追更中的短剧。') : uiText('ui.followLogin', '登录红果账号后查看追更。'), logged ? uiText('follow.description', '在详情页点“追更”，即可添加。') : '', 'bell');
       return;
     }
     (items || []).forEach(function (item) {
@@ -7757,22 +7866,104 @@
       container.appendChild(row);
     });
   }
+  function syncReservationRankStates() {
+    if (!accountData || !accountData.logged_in || reservationRankStateRequest || reservationRankStateKnown) return;
+    var generation = ++reservationRankStateGeneration;
+    reservationRankStateRequest = fetchData('/api/v1/lists/reservations?mode=upcoming')
+      .then(function (data) {
+        if (generation !== reservationRankStateGeneration) return;
+        var states = Object.create(null);
+        (data.items || []).forEach(function (item) {
+          if (item && item.reservation_id) states[String(item.reservation_id)] = true;
+        });
+        document.querySelectorAll('.new-reservation-row').forEach(function (row) {
+          var item = row.__item;
+          if (!item || !item.reservation_id) return;
+          item.reserved = !!states[String(item.reservation_id)] || !!(reservationOverrides[item.reservation_id] && reservationOverrides[item.reservation_id].reserved);
+          var button = row.querySelector('.publication-action');
+          if (button) button.textContent = item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约');
+        });
+        reservationRankStateKnown = true;
+      })
+      .catch(function () {})
+      .then(function () { if (generation === reservationRankStateGeneration) reservationRankStateRequest = null; });
+  }
+  function renderReservationRank(items, append) {
+    if (!append) newReservationList.innerHTML = '';
+    if (!items.length && !newReservationList.children.length) {
+      renderMessage(newReservationList, 'calendar-empty', uiText('ui.reservationRankEmpty', '暂时没有可预约的新剧，请稍后刷新。'));
+      return;
+    }
+    items.forEach(function (item, index) {
+      item = applyReservationOverride(item);
+      var row = document.createElement('div');
+      row.className = 'publication-row new-reservation-row';
+      row.tabIndex = 0;
+      row.dataset.reservationId = item.reservation_id || '';
+      row.dataset.focus = 'new-reservation-' + item.series_id;
+      row.__item = item;
+      var rank = document.createElement('span');
+      rank.className = 'reservation-rank-position';
+      rank.textContent = String(item.rank || reservationRankPager.items.indexOf(item) + index + 1);
+      row.appendChild(rank);
+      var image = document.createElement('img');
+      image.loading = 'lazy';
+      setCover(image, item);
+      row.appendChild(image);
+      var copy = document.createElement('div');
+      copy.className = 'publication-copy';
+      var title = document.createElement('strong');
+      setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
+      var meta = document.createElement('span');
+      meta.textContent = (item.tags || []).slice(0, 3).join(' · ') || uiText('ui.newDrama', '新剧');
+      var summary = document.createElement('p');
+      setContentText(summary, item.intro || '');
+      var schedule = document.createElement('span');
+      schedule.className = 'publication-date';
+      schedule.textContent = item.publish_text || uiText('ui.upcoming', '待上线');
+      if (item.reservation_text) schedule.textContent += ' · ' + item.reservation_text;
+      copy.appendChild(title); copy.appendChild(meta); copy.appendChild(summary); copy.appendChild(schedule); row.appendChild(copy);
+      if (item.reservation_id) {
+        var action = document.createElement('button');
+        action.className = 'publication-action';
+        action.dataset.focus = row.dataset.focus + '-reserve';
+        action.textContent = item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约');
+        action.addEventListener('click', function (event) { event.stopPropagation(); changeReservation(item, action); });
+        row.appendChild(action);
+      }
+      row.addEventListener('click', function (event) {
+        if (event.target.closest('button')) return;
+        if (item.reservation_id) goFocus(row.querySelector('.publication-action'));
+        else showNotice(uiText('ui.reservationUnavailable', '这部新剧暂未开放预约'));
+      });
+      row.addEventListener('focus', function () { row.scrollIntoView({ block: 'nearest' }); });
+      newReservationList.appendChild(row);
+    });
+    syncReservationRankStates();
+  }
   function genderParam() { return ({ male: '1', female: '0' })[newGender] || '2'; }
   function loadCalendar() { return calendarPager.reset({ date: calendarDate }); }
   function loadNew() { return newPager.reset({ gender: genderParam() }); }
+  function loadReservationRank() { return reservationRankPager.reset({}); }
   function renderNewMode() {
     var calendar = newMode === 'calendar';
+    var reservation = newMode === 'reservation';
     // The confirmed calendar contract does not apply audience filters.
-    document.querySelector('.new-filters').classList.toggle('is-hidden', calendar);
-    dateStrip.classList.toggle('is-hidden', !calendar); newGrid.classList.toggle('is-hidden', calendar); calendarList.classList.toggle('is-hidden', !calendar);
-    document.getElementById('new-pagination').classList.toggle('is-hidden', calendar);
+    document.querySelector('.new-filters').classList.toggle('is-hidden', calendar || reservation);
+    dateStrip.classList.toggle('is-hidden', !calendar);
+    newGrid.classList.toggle('is-hidden', calendar || reservation);
+    calendarList.classList.toggle('is-hidden', !calendar);
+    newReservationList.classList.toggle('is-hidden', !reservation);
+    document.getElementById('new-pagination').classList.toggle('is-hidden', calendar || reservation);
     document.getElementById('calendar-pagination').classList.toggle('is-hidden', !calendar);
+    document.getElementById('new-reservation-pagination').classList.toggle('is-hidden', !reservation);
   }
   function switchNewMode(mode) {
-    newMode = mode === 'calendar' ? 'calendar' : 'recommend';
+    newMode = mode === 'calendar' || mode === 'reservation' ? mode : 'recommend';
     document.querySelectorAll('.new-tab').forEach(function (node) { node.classList.toggle('is-active', node.dataset.newMode === newMode); });
-    newPager.cancel(); calendarPager.cancel(); renderNewMode();
+    newPager.cancel(); calendarPager.cancel(); reservationRankPager.cancel(); renderNewMode();
     if (newMode === 'calendar') { if (!calendarPager.loaded) loadCalendar(); else queueTailCheck(); }
+    else if (newMode === 'reservation') { if (!reservationRankPager.loaded) loadReservationRank(); else queueTailCheck(); }
     else { if (!newPager.loaded) loadNew(); else queueTailCheck(); }
   }
   function renderReservations(mode, restoring) {
@@ -7839,7 +8030,7 @@
       renderFollowNotifications();
       notificationCheck(true);
     } else if (!accountData || !accountData.logged_in) {
-      renderMessage(followGrid, 'list-empty', uiText('ui.followLogin', '登录红果账号后查看追更。'));
+      renderRecordEmpty(followGrid, uiText('ui.followLogin', '登录红果账号后查看追更。'), '', 'bell');
     } else if (!followPager.loaded) {
       followPager.reset({});
     } else {
@@ -8620,7 +8811,11 @@
     } else if (item.dataset.page === 'new') {
       mainSurface.classList.add('has-workspace');
       newPage.classList.remove('is-hidden');
-      renderNewMode(); if (newMode === 'recommend' && !newPager.loaded) loadNew(); else if (newMode === 'calendar' && !calendarPager.loaded) loadCalendar(); else queueTailCheck();
+      renderNewMode();
+      if (newMode === 'recommend' && !newPager.loaded) loadNew();
+      else if (newMode === 'calendar' && !calendarPager.loaded) loadCalendar();
+      else if (newMode === 'reservation' && !reservationRankPager.loaded) loadReservationRank();
+      else queueTailCheck();
     } else if (item.dataset.page === 'follows') {
       mainSurface.classList.add('has-workspace');
       followPage.classList.remove('is-hidden');
@@ -8700,6 +8895,7 @@
     } else setTimeout(flushEndRecommendations, 0);
     if (typeof playbackCommandMenuOpen !== 'undefined' && playbackCommandMenuOpen && !event.target.closest('#playback-command-menu')) { goFocus(firstVisible('.playback-command-action')); return; }
     if (scanModalOpen() && !event.target.closest('#search-scan-modal')) { goFocus(document.getElementById('search-scan-close')); return; }
+    if (typeof aiSearchModalOpen === 'function' && aiSearchModalOpen() && !event.target.closest('#ai-search-modal')) { goFocus(document.getElementById('ai-search-input')); return; }
     if (accountCountryModalOpen && !event.target.closest('#account-country-modal')) { goFocus(document.querySelector('.account-country-item.is-selected') || document.getElementById('account-country-close')); return; }
     if (typeof actorWorksOpen !== 'undefined' && actorWorksOpen && !event.target.closest('#actor-works-modal')) { goFocus(document.getElementById('actor-works-close')); return; }
     if (detailModalOpen && event.target.id !== 'detail-tab-episodes') detailFocusPending = false;
@@ -8712,7 +8908,7 @@
     // WebView while the DOM search input remains active. Tell the native
     // shell so it can keep forwarding vertical D-pad navigation to this
     // page; desktop and browser previews keep their existing behavior.
-    if (androidShell && event.target && event.target.id === 'search-input' && window.HongguoTVInput) {
+    if (androidShell && event.target && (event.target.id === 'search-input' || event.target.id === 'ai-search-input') && window.HongguoTVInput) {
       if (typeof window.HongguoTVInput.beginSearchEditing === 'function') {
         window.HongguoTVInput.beginSearchEditing(typeof document.hasFocus === 'function' && document.hasFocus());
       } else if (typeof window.HongguoTVInput.startSearchEditing === 'function') {
@@ -8743,6 +8939,8 @@
     item.addEventListener('click', function () {
       if (item.dataset.action === 'search-submit') {
         submitSearch();
+      } else if (item.dataset.action === 'search-ai-open') {
+        if (window.HongguoAiSearch && typeof window.HongguoAiSearch.open === 'function') window.HongguoAiSearch.open();
       } else if (item.dataset.action === 'search-scan') {
         openSearchScan();
       } else if (item.dataset.action === 'search-history-clear') {
@@ -8823,9 +9021,9 @@
       newGender = item.dataset.newGender;
       newItems = [];
       document.querySelectorAll('.new-filter').forEach(function (node) { node.classList.toggle('is-active', node === item); });
-      newPager.cancel(); calendarPager.cancel();
-      newPager.loaded = false; calendarPager.loaded = false;
-      if (newMode === 'recommend') loadNew(); else loadCalendar();
+      newPager.cancel(); calendarPager.cancel(); reservationRankPager.cancel();
+      newPager.loaded = false; calendarPager.loaded = false; reservationRankPager.loaded = false;
+      if (newMode === 'recommend') loadNew(); else if (newMode === 'calendar') loadCalendar(); else loadReservationRank();
     });
   });
   document.querySelectorAll('.reservation-tab').forEach(function (item) {
@@ -10286,6 +10484,27 @@
       loadCatalog(uiText('nav.recommend', '推荐'));
     }
   }
+  // The optional AI-search module is loaded before this core script so it can
+  // keep the UI isolated.  It enters the same playback path through this
+  // narrow bridge instead of duplicating player state or resolver logic.
+  window.HongguoTVSearch = {
+    start: function (item, target) { startPlayer(item, target); },
+    cancelNormalSearch: function () {
+      searchPager.cancel();
+      searchItems = [];
+      searchPager.items = [];
+      searchPager.buffer = [];
+      searchPager.loaded = false;
+      searchPager.more = false;
+      searchPager.error = '';
+      searchPager.seen = Object.create(null);
+      if (searchResults) searchResults.innerHTML = '';
+      var count = document.getElementById('search-result-count');
+      if (count) count.textContent = '';
+    },
+    hideSearchDiscovery: function () { if (searchDiscovery) searchDiscovery.hide(); },
+    showSearchDiscovery: function () { if (searchDiscovery) searchDiscovery.show(); }
+  };
   updateWebOSAudioSettings();
   initRecommendationDirectionSettings();
   initRecommendationAutoCinemaSettings();

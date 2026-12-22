@@ -109,7 +109,6 @@
         <div class="search-heading-row">
           <div>
             <h1 data-i18n="search.title">找剧</h1>
-            <p data-i18n="search.description">选择分类浏览，或输入剧名搜索</p>
           </div>
           <div class="search-box">
             <div class="search-input-wrap">
@@ -118,6 +117,7 @@
             </div>
             <button class="search-submit search-action" data-action="search-submit" data-focus="search-submit" data-i18n="common.search">搜索</button>
             <button id="search-scan" class="search-browse search-action search-scan" data-action="search-scan" data-focus="search-scan" aria-haspopup="dialog" aria-controls="search-scan-modal"><svg aria-hidden="true"><use href="#icon-scan" xlink:href="#icon-scan"></use></svg><span data-i18n="search.scanInput">扫码输入</span></button>
+            <button id="search-ai" class="search-browse search-action search-ai" data-action="search-ai-open" data-focus="search-ai" data-i18n="search.aiLabel">AI 搜剧</button>
             <button id="search-browse" class="search-browse search-action is-hidden" data-action="search-browse" data-focus="search-browse" data-i18n="search.browseByCategory">按分类找剧</button>
           </div>
         </div>
@@ -138,8 +138,22 @@
           <div class="filter-row filter-row-note"><span data-i18n="search.filterHint">左右选择，上下切换筛选项</span></div>
         </div>
         <div class="search-result-head"><strong id="search-result-title" data-i18n="search.allDrama">全部短剧</strong><span id="search-result-count"></span></div>
+        <div id="ai-search-status" class="ai-search-status is-hidden" role="status" aria-live="polite"></div>
         <div class="search-results" id="search-results" data-focus-zone="searchResults" aria-live="polite"></div>
         <div id="search-pagination" class="list-status" role="status"></div>
+      </section>
+
+      <section class="ai-search-modal is-hidden" id="ai-search-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ai-search-modal-title">
+        <div class="ai-search-dialog">
+          <h2 id="ai-search-modal-title" data-i18n="search.aiLabel">AI 搜剧</h2>
+          <p class="ai-search-modal-copy" data-i18n="search.aiModalDescription">描述你想看的剧情、人物或设定，AI 会帮你找剧。</p>
+          <textarea id="ai-search-input" class="ai-search-input" rows="5" maxlength="500" data-focus="ai-search-input" data-i18n-placeholder="search.aiInputPlaceholder" data-i18n-aria-label="search.aiInputLabel" placeholder="例如：女主重生后回到婚礼当天，决定改变命运。" aria-label="描述你想看的剧情"></textarea>
+          <p id="ai-search-modal-note" class="ai-search-modal-note" role="status" aria-live="polite" data-i18n="search.aiModalNote">输入剧情后点击“开始搜剧”</p>
+          <div class="ai-search-modal-actions">
+            <button id="ai-search-submit" class="ai-search-modal-action ai-search-modal-submit" data-focus="ai-search-submit" data-i18n="search.aiSubmit">开始搜剧</button>
+            <button id="ai-search-cancel" class="ai-search-modal-action" data-focus="ai-search-cancel" data-i18n="common.cancel">取消</button>
+          </div>
+        </div>
       </section>
 
       <section class="rank-page page-workspace is-hidden" id="rank-page" aria-label="排行榜" data-i18n-aria-label="rank.title">
@@ -216,6 +230,7 @@
           <div class="new-tabs" data-focus-zone="newTabs">
             <button class="new-tab is-active" data-new-mode="recommend" data-focus="new-tab-recommend" data-i18n="new.recommend">新剧推荐</button>
             <button class="new-tab" data-new-mode="calendar" data-focus="new-tab-calendar" data-i18n="new.calendar">上新日历</button>
+            <button class="new-tab" data-new-mode="reservation" data-focus="new-tab-reservation" data-i18n="new.reservation">新剧预约</button>
           </div>
           <div class="new-filters" data-focus-zone="newFilters">
             <button class="new-filter is-active" data-new-gender="all" data-focus="new-filter-all" data-i18n="common.all">全部</button>
@@ -228,6 +243,8 @@
         <div id="new-pagination" class="list-status" role="status"></div>
         <div class="calendar-list is-hidden" id="calendar-list" data-focus-zone="calendarItems" aria-live="polite"></div>
         <div id="calendar-pagination" class="list-status is-hidden" role="status"></div>
+        <div class="calendar-list is-hidden" id="new-reservation-list" data-focus-zone="newReservationItems" aria-live="polite"></div>
+        <div id="new-reservation-pagination" class="list-status is-hidden" role="status"></div>
       </section>
 
       <section class="follow-page page-workspace is-hidden" id="follow-page" aria-label="追更" data-i18n-aria-label="nav.follow">
@@ -241,8 +258,6 @@
                 <button type="button" class="follow-tab" id="follow-tab-reservations" data-follow-view="reservations" data-focus="follow-tab-reservations" role="tab" aria-selected="false" aria-controls="reservations-view" data-i18n="nav.reservations">预约</button>
               </div>
             </div>
-            <p class="follow-description" data-follow-view="follow" data-i18n="follow.description">在详情页点“追更”，即可添加。</p>
-            <p class="follow-description is-hidden" data-follow-view="reservations" data-i18n="reservation.description">查看已上线和待上线的预约。</p>
           </div>
           <div class="follow-actions" data-focus-zone="followActions"><button class="library-toolbar-button follow-action" id="follow-refresh" data-focus="follow-refresh" data-i18n="common.refresh">刷新</button></div>
         </div>
@@ -252,7 +267,6 @@
         </div>
         <div class="follow-notification-view is-hidden" id="follow-notification-view" role="tabpanel" aria-hidden="true" aria-label="更新提醒" data-i18n-aria-label="follow.notifications" aria-labelledby="follow-tab-notifications">
           <div class="follow-notification-heading"><strong data-i18n="follow.notifications">更新提醒</strong><button class="library-toolbar-button follow-notification-action" id="follow-notifications-read-all" data-focus="follow-notifications-read-all" data-i18n="follow.markAllRead">全部标为已读</button></div>
-          <p class="follow-notification-copy" data-i18n="follow.notificationCopy">追更更新和预约上线会保留在这里，关闭右下角提示也不会丢失。</p>
           <div class="follow-notification-list" id="follow-notification-list" data-focus-zone="followNotifications" aria-live="polite"></div>
         </div>
         <div class="reservations-view is-hidden" id="reservations-view" role="tabpanel" aria-hidden="true" aria-labelledby="follow-tab-reservations">
@@ -275,7 +289,6 @@
                 <button type="button" class="library-tab" data-library-view="likes" data-focus="library-tab-likes" role="tab" aria-selected="false" data-i18n="nav.likes">点赞</button>
               </div>
             </div>
-            <p id="library-hint" data-i18n="library.localHistory">保存在本机的观看记录</p>
           </div>
           <div class="library-toolbar">
             <button type="button" class="library-toolbar-button" id="library-statistics" data-focus="library-statistics" data-i18n="stats.title">观看统计</button>
@@ -297,7 +310,7 @@
         <div id="library-count" class="library-count"></div>
         <div id="library-grid" class="library-grid" aria-live="polite"></div>
         <div id="library-pagination" class="list-status" role="status"></div>
-        <div id="library-empty" class="library-empty is-hidden"><svg><use href="#icon-history" xlink:href="#icon-history"></use></svg><strong id="library-empty-title" data-i18n="ui.noHistory">还没有观看记录</strong><p id="library-empty-copy" data-i18n="ui.libraryStartHint">开始播放后，会自动保存集数和进度</p><button class="library-toolbar-button" data-action="library-discover" data-focus="library-discover" data-i18n="library.findDrama">去找剧</button></div>
+        <div id="library-empty" class="library-empty record-empty-state is-hidden"><svg><use href="#icon-history" xlink:href="#icon-history"></use></svg><strong id="library-empty-title" data-i18n="ui.noHistory">还没有观看记录</strong><p id="library-empty-copy" data-i18n="ui.libraryStartHint">开始播放后，会自动保存集数和进度</p><button class="library-toolbar-button" data-action="library-discover" data-focus="library-discover" data-i18n="library.findDrama">去找剧</button></div>
         <section id="watch-statistics" class="watch-statistics is-hidden" aria-label="观看统计" data-i18n-aria-label="stats.title">
           <div class="watch-stat-heading"><div class="watch-stat-title"><button type="button" class="watch-stat-back watch-stat-action" data-stat-back data-focus="watch-stat-back" aria-label="返回观看历史" data-i18n-aria-label="stats.back"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1 data-i18n="stats.title">观看统计</h1></div><div class="watch-stat-heading-actions"><span class="watch-stat-scope" data-i18n="stats.deviceOnly">仅本设备 · 当前用户</span><button type="button" class="watch-stat-reset watch-stat-action" data-stat-reset data-focus="watch-stat-reset" data-i18n="stats.reset" disabled>重置统计</button></div></div>
           <p data-stat-message role="status" aria-live="polite"></p><button type="button" class="watch-stat-action watch-stat-retry is-hidden" data-stat-retry data-focus="watch-stat-retry" data-i18n="common.retry">重试</button>
@@ -310,9 +323,9 @@
             <div class="watch-stat-analysis">
               <section class="watch-stat-panel watch-stat-trend"><div class="watch-stat-panel-title"><h2 data-i18n="stats.recent">最近 7 天</h2><span data-stat-selected aria-live="polite"></span></div>
                 <div data-stat-chart><p class="watch-stat-chart-unit" data-i18n="stats.minuteUnit" aria-hidden="true">分钟</p><div class="watch-stat-chart"><div class="watch-stat-axis" aria-hidden="true"><span data-stat-axis-max></span><span data-stat-axis-mid></span><span>0</span></div><div class="watch-stat-plot"><div class="watch-stat-grid" aria-hidden="true"><i></i><i></i><i></i></div><div class="watch-stat-columns" data-stat-columns role="group" aria-label="每日观看时长" data-i18n-aria-label="stats.daily"></div></div></div><p class="watch-stat-total" data-stat-total></p></div>
-                <div class="watch-stat-empty is-hidden" data-stat-trend-empty><svg aria-hidden="true"><use href="#icon-rank" xlink:href="#icon-rank"></use></svg><h3 data-i18n="stats.emptyTitle">观看一会儿，再来看看</h3><p data-i18n="stats.emptyCopy">从现在开始，记录你的观影时光</p></div>
+                <div class="watch-stat-empty record-empty-state is-hidden" data-stat-trend-empty><svg aria-hidden="true"><use href="#icon-rank" xlink:href="#icon-rank"></use></svg><strong data-i18n="stats.emptyTitle">观看一会儿，再来看看</strong><p data-i18n="stats.emptyCopy">从现在开始，记录你的观影时光</p></div>
               </section>
-              <section class="watch-stat-panel watch-stat-preferences"><div class="watch-stat-panel-title"><h2 data-i18n="stats.preference">观看偏好</h2><span data-stat-preference-count aria-live="polite"></span></div><div class="watch-stat-kinds" role="group" aria-label="偏好分类" data-i18n-aria-label="stats.preference"><button type="button" class="watch-stat-action" data-stat-kind="types" data-focus="stat-type" aria-pressed="true" data-i18n="stats.types">内容类型</button><button type="button" class="watch-stat-action" data-stat-kind="genres" data-focus="stat-genre" aria-pressed="false" data-i18n="stats.genres">题材偏好</button></div><div class="watch-stat-preference-list" data-stat-preferences role="list"></div><div class="watch-stat-preference-empty is-hidden" data-stat-preference-empty data-i18n="stats.emptyPreference">你的喜好，慢慢发现</div><p class="watch-stat-preference-note" data-stat-preference-note></p></section>
+              <section class="watch-stat-panel watch-stat-preferences"><div class="watch-stat-panel-title"><h2 data-i18n="stats.preference">观看偏好</h2><span data-stat-preference-count aria-live="polite"></span></div><div class="watch-stat-kinds" role="group" aria-label="偏好分类" data-i18n-aria-label="stats.preference"><button type="button" class="watch-stat-action" data-stat-kind="types" data-focus="stat-type" aria-pressed="true" data-i18n="stats.types">内容类型</button><button type="button" class="watch-stat-action" data-stat-kind="genres" data-focus="stat-genre" aria-pressed="false" data-i18n="stats.genres">题材偏好</button></div><div class="watch-stat-preference-list" data-stat-preferences role="list"></div><div class="watch-stat-preference-empty record-empty-state is-hidden" data-stat-preference-empty><svg aria-hidden="true"><use href="#icon-rank" xlink:href="#icon-rank"></use></svg><strong data-i18n="stats.emptyPreference">你的喜好，慢慢发现</strong></div><p class="watch-stat-preference-note" data-stat-preference-note></p></section>
             </div>
             <footer class="watch-stat-footnote"><span data-stat-since></span><span data-i18n="stats.excluded">暂停和加载不计时</span><span data-i18n="stats.retention">保留最近一年，不回填旧历史</span></footer>
           </div>
@@ -320,7 +333,7 @@
       </section>
 
       <section class="account-page page-workspace is-hidden" id="account-page" aria-label="我的账号" data-i18n-aria-label="account.title">
-        <div class="account-heading"><h1 data-i18n="account.title">我的账号</h1><p data-i18n="account.description">登录红果账号，同步收藏与观看进度</p></div>
+        <div class="account-heading"><h1 data-i18n="account.title">我的账号</h1></div>
         <div class="account-layout">
           <div class="account-card">
             <div id="account-login-methods" class="account-login-methods is-hidden" role="group" aria-label="登录方式" data-i18n-aria-label="account.loginMethod">
@@ -490,7 +503,7 @@
       </section>
 
       <section id="recommended-apps-page" class="page-workspace recommended-apps-page is-hidden" aria-labelledby="recommended-apps-title">
-        <div class="recommended-apps-heading"><h1 id="recommended-apps-title" data-i18n="apps.title">应用推荐</h1><p data-i18n="apps.subtitle">我的其他作品，同样为电视体验而做。</p></div>
+        <div class="recommended-apps-heading"><h1 id="recommended-apps-title" data-i18n="apps.title">应用推荐</h1></div>
         <article class="recommended-app-card" data-recommended-app="doudou">
           <div class="recommended-app-info">
             <div class="recommended-app-title"><img class="recommended-app-icon" src="/images/apps/doudou.svg" alt="" width="66" height="66"><div><h2 data-i18n="apps.doudouName">豆逗 TV</h2><span data-i18n="apps.doudouTagline">换个心情，发现更多精彩</span></div></div>
@@ -729,6 +742,7 @@
   <script src="/watch-statistics.js"></script>
   <script src="/recommended-apps.js"></script>
   <script src="/windows-wasm-player.js"></script>
+  <script src="/ai-search.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
