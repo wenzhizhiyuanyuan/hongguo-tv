@@ -117,6 +117,19 @@ func TestSeriesDirectoryExposesEpisodeCover(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), "cover_url") {
 		t.Fatalf("empty cover should be omitted: %s err=%v", raw, err)
 	}
+	// Per-episode orientation is preserved verbatim; false is explicit so the
+	// TV shell can separate a known landscape episode from an absent field.
+	if !d.Episodes[0].Vertical || d.Episodes[1].Vertical || d.Episodes[2].Vertical {
+		t.Fatalf("episode vertical flags were lost: %+v", []bool{d.Episodes[0].Vertical, d.Episodes[1].Vertical, d.Episodes[2].Vertical})
+	}
+	raw, err = json.Marshal(d.Episodes[0])
+	if err != nil || !strings.Contains(string(raw), `"vertical":true`) {
+		t.Fatalf("vertical portrait flag missing from JSON: %s err=%v", raw, err)
+	}
+	raw, err = json.Marshal(d.Episodes[1])
+	if err != nil || !strings.Contains(string(raw), `"vertical":false`) {
+		t.Fatalf("explicit landscape flag missing from JSON: %s err=%v", raw, err)
+	}
 }
 
 func TestSeriesDirectoryPreservesNotYetReleasedDetails(t *testing.T) {
@@ -510,6 +523,9 @@ func TestSeriesDirectoryPlayerBatchFallback(t *testing.T) {
 			}
 			if d.Title != "网页片名" || d.Score != "9.1" || len(d.Reviews) != 1 {
 				t.Fatal("player batch fallback lost website metadata")
+			}
+			if !d.Episodes[0].Vertical || d.Episodes[1].Vertical {
+				t.Fatalf("player batch directory lost episode orientation: %+v", d.Episodes[:2])
 			}
 		})
 	}

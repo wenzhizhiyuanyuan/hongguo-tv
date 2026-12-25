@@ -82,6 +82,11 @@ type Episode struct {
 	// empty when the directory came from the website (IDs only) or when the
 	// upstream value fails the https check, so callers must test for "".
 	CoverURL string `json:"cover_url,omitempty"`
+	// Vertical mirrors upstream video_list[].vertical: true means the episode
+	// is portrait-framed, false means landscape. It is always serialized so
+	// clients can tell a known landscape episode from a response that lacks
+	// the field (website-only directory or an older core).
+	Vertical bool `json:"vertical"`
 }
 
 type CategoryRequest struct {

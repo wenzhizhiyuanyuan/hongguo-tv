@@ -201,10 +201,11 @@ func (c *hongguoClient) playerSeriesDirectory(ctx context.Context, seriesID stri
 		seen[episode.ID] = struct{}{}
 		drama.VidList = append(drama.VidList, episode.ID)
 		drama.Episodes = append(drama.Episodes, Episode{
-			Index:   episode.Number,
-			VideoID: episode.ID,
-			Title:   strings.TrimSpace(episode.Title),
-			Locked:  !episode.Playable,
+			Index:    episode.Number,
+			VideoID:  episode.ID,
+			Title:    strings.TrimSpace(episode.Title),
+			Locked:   !episode.Playable,
+			Vertical: episode.Vertical,
 		})
 	}
 	if len(drama.VidList) > 0 {

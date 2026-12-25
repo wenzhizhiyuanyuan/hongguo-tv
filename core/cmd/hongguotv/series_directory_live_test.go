@@ -133,8 +133,7 @@ func TestSeriesDirectoryLiveEpisodeCovers(t *testing.T) {
 	}
 	// player/stats reports the same still through an independent endpoint.
 	for _, position := range []int{1, total / 2, total} {
-		client := newPassportClient(accountSession{DeviceID: miniReelRandomID(), InstallID: miniReelRandomID(), Cookies: map[string]string{}})
-		stats, err := client.Engagement(ctx, series, detail.VidList[position-1])
+		stats, err := newHongguoClient().playerSeriesEngagement(ctx, series, detail.VidList[position-1])
 		if err != nil || stats.EpisodeCover == "" {
 			t.Fatalf("episode %d statistics lack a cover", position)
 		}
@@ -198,8 +197,7 @@ func TestSeriesDirectoryLiveEngagement(t *testing.T) {
 			t.Fatalf("directory failed for %s", sample.series)
 		}
 		for _, episode := range sample.positions {
-			client := newPassportClient(accountSession{DeviceID: miniReelRandomID(), InstallID: miniReelRandomID(), Cookies: map[string]string{}})
-			stats, err := client.Engagement(ctx, sample.series, detail.VidList[episode-1])
+			stats, err := newHongguoClient().playerSeriesEngagement(ctx, sample.series, detail.VidList[episode-1])
 			if err != nil || stats.SeriesID != sample.series || stats.VideoID != detail.VidList[episode-1] || stats.Likes == nil || stats.Favorites == nil || stats.Comments == nil {
 				t.Fatalf("statistics missing or mismatched for %s episode %d", sample.series, episode)
 			}

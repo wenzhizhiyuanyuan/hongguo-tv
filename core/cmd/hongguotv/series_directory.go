@@ -178,6 +178,7 @@ func parseSeriesDirectoryEntry(code any, entry map[string]any, seriesID string) 
 			// Reuse the same https-only filter as player/stats so both
 			// endpoints report the identical cover for an episode.
 			CoverURL: episodeCoverURL(row["episode_cover"]),
+			Vertical: asBool(row["vertical"]),
 		})
 	}
 	if !completeSeriesDirectory(drama) {
