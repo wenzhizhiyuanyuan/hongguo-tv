@@ -421,7 +421,7 @@
     'reservation.status': '预约状态',
     'reservation.description': '查看已上线和待上线的预约。',
     'follow.description': '在详情页点“追更”，即可添加。',
-    'follow.sections': '更新提醒、追更与预约',
+    'follow.sections': '更新提醒、预约与追更',
     'follow.notifications': '更新提醒',
     'follow.notificationLogin': '登录红果账号后查看更新提醒。',
     'follow.markAllRead': '全部标为已读',
@@ -465,7 +465,6 @@
     'account.sent': '我已发送',
     'account.cancelVerification': '取消验证',
     'account.mergeHistory': '合并登录前记录',
-    'account.syncFootnote': '同一部剧保留较新的观看进度，合并后自动同步。登录前的原记录继续保留，退出账号后仍可查看。点赞针对当前播放集，登录后可使用。',
     'settings.currentVersion': '当前版本 ',
     'settings.openFolder': '打开所在文件夹',
     'settings.licenses': '开源许可',
@@ -521,6 +520,11 @@
     'account.syncNow': '立即同步',
     'account.login': '登录红果账号',
     'settings.title': '设置',
+    'settings.categories': '设置分类',
+    'settings.categoryInterface': '界面与导航',
+    'settings.categoryPlayback': '播放',
+    'settings.categoryDanmaku': '弹幕',
+    'settings.categorySystem': '系统与诊断',
     'settings.sidebar': '侧边栏显示方式',
     'settings.sidebarDescription': '选择侧边栏是常驻展开，还是只显示图标。',
     'settings.sidebarExpanded': '展开显示',
@@ -1224,6 +1228,7 @@
     'ui.noGuestHistory': '本机暂无登录前的观看历史。',
     'ui.notLoggedInLocal': '未登录 · 记录保存在本机',
     'ui.syncing': '正在同步…',
+    'ui.syncRequesting': '正在请求同步…',
     'ui.syncPending': '等待同步',
     'ui.syncIncomplete': '同步暂未完成',
     'ui.synced': '已同步',
@@ -1434,6 +1439,9 @@
     ,'ui.seasonNoEpisodes': '这季尚无可播放集数'
     ,'ui.switchedSeason': '已切换到 {season}。'
     ,'ui.switchSeasonFailed': '切换失败：{error}，保留原播放状态。'
+    ,'ui.locateCurrentEpisode': '定位当前'
+    ,'ui.episodeRanges': '集数分段'
+    ,'ui.episodeRangeLabel': '跳转到第{start}–{end}集'
     ,'ui.playEpisodeLabel': '播放第{episode}集'
     ,'ui.followLoginShort': '登录后查看关注内容'
     ,'ui.loginInAccount': '在我的账号中登录红果账号。'
