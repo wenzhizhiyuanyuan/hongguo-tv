@@ -87,8 +87,11 @@ func (t *trialInfo) lastTouched() time.Time {
 }
 
 type runtimeState struct {
-	enabled      atomic.Bool
-	prefer       atomic.Int32 // 0 = A（默认）, 1 = B
+	enabled atomic.Bool
+	// prefers 按上游接口 path 独立记录偏好：true = B（默认 false = A）。
+	// 不同接口的失败/成功互不影响，避免一个接口把其它接口的偏好带偏。
+	preferMu     sync.Mutex
+	prefers      map[string]bool
 	nativeReady  atomic.Bool
 	tokenPresent atomic.Bool
 
@@ -118,19 +121,41 @@ func newRuntimeState() *runtimeState {
 	return &runtimeState{trials: map[string]*trialInfo{}}
 }
 
-func (s *runtimeState) preferChar() byte {
-	if s.prefer.Load() == 1 {
+func (s *runtimeState) preferCharFor(path string) byte {
+	s.preferMu.Lock()
+	preferB := s.prefers[path]
+	s.preferMu.Unlock()
+	if preferB {
 		return 'B'
 	}
 	return 'A'
 }
 
-func (s *runtimeState) setPrefer(signer byte) {
-	if signer == 'B' {
-		s.prefer.Store(1)
-	} else {
-		s.prefer.Store(0)
+func (s *runtimeState) setPreferFor(path string, signer byte) {
+	s.preferMu.Lock()
+	if s.prefers == nil {
+		s.prefers = map[string]bool{}
 	}
+	if signer == 'B' {
+		s.prefers[path] = true
+	} else {
+		delete(s.prefers, path)
+	}
+	s.preferMu.Unlock()
+}
+
+func (s *runtimeState) prefersSnapshot() map[string]string {
+	s.preferMu.Lock()
+	defer s.preferMu.Unlock()
+	out := map[string]string{}
+	for _, entry := range whitelistEntries {
+		if s.prefers[entry.Path] {
+			out[entry.Path] = "B"
+		} else {
+			out[entry.Path] = "A"
+		}
+	}
+	return out
 }
 
 func (s *runtimeState) canRefresh(now time.Time) bool {

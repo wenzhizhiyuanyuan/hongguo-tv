@@ -160,7 +160,7 @@ func main() {
 	mux.HandleFunc("/minireel-proxy/media/", handleMiniReelMedia)
 	mux.Handle("/", serveUI(root))
 
-	if err := serveLocalCore(ctx, *port, *instanceID, *parentPID, s.withCORS(mux)); err != nil {
+	if err := serveLocalCore(ctx, *port, *instanceID, *parentPID, customWrapHandler(s.withCORS(mux))); err != nil {
 		log.Fatal(err)
 	}
 }

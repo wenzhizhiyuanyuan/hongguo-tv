@@ -20,19 +20,21 @@ type debugInterface struct {
 }
 
 type debugSignerResponse struct {
-	OK                 bool             `json:"ok"`
-	Enabled            bool             `json:"enabled"`
-	NativeEnabled      bool             `json:"nativeEnabled"`
-	Prefer             string           `json:"prefer"`
-	NativeReady        bool             `json:"nativeReady"`
-	TokenPresent       bool             `json:"tokenPresent"`
-	LastSessionRefresh string           `json:"lastSessionRefreshAt"`
-	EmptyBuiltin       int64            `json:"emptyBuiltin"`
-	EmptyNative        int64            `json:"emptyNative"`
-	ResignErrors       int64            `json:"resignErrors"`
-	Version            string           `json:"version"`
-	Interfaces         []debugInterface `json:"interfaces"`
-	Recent             []string         `json:"recent"`
+	OK                 bool                         `json:"ok"`
+	Enabled            bool                         `json:"enabled"`
+	NativeEnabled      bool                         `json:"nativeEnabled"`
+	Prefer             string                       `json:"prefer"`
+	Prefers            map[string]string            `json:"prefers"`
+	SeriesOverrides    map[string]map[string]string `json:"seriesOverrides"`
+	NativeReady        bool                         `json:"nativeReady"`
+	TokenPresent       bool                         `json:"tokenPresent"`
+	LastSessionRefresh string                       `json:"lastSessionRefreshAt"`
+	EmptyBuiltin       int64                        `json:"emptyBuiltin"`
+	EmptyNative        int64                        `json:"emptyNative"`
+	ResignErrors       int64                        `json:"resignErrors"`
+	Version            string                       `json:"version"`
+	Interfaces         []debugInterface             `json:"interfaces"`
+	Recent             []string                     `json:"recent"`
 }
 
 type debugConfigRequest struct {
@@ -42,9 +44,13 @@ type debugConfigRequest struct {
 
 func buildDebugResponse() debugSignerResponse {
 	cfg := state.configSnapshot()
-	prefer := state.preferChar()
+	prefers := state.prefersSnapshot()
+	prefer := summarizePrefer(prefers)
 	if !cfg.NativeEnabled {
-		prefer = 'A'
+		prefer = "A"
+		for path := range prefers {
+			prefers[path] = "A"
+		}
 	}
 	recent := state.recentLogs()
 	if recent == nil {
@@ -58,7 +64,9 @@ func buildDebugResponse() debugSignerResponse {
 		OK:                 true,
 		Enabled:            state.enabled.Load(),
 		NativeEnabled:      cfg.NativeEnabled,
-		Prefer:             string(prefer),
+		Prefer:             prefer,
+		Prefers:            prefers,
+		SeriesOverrides:    seriesOverridesSnapshot(),
 		NativeReady:        state.nativeReady.Load(),
 		TokenPresent:       state.tokenPresent.Load(),
 		LastSessionRefresh: state.refreshAt(),
@@ -68,6 +76,25 @@ func buildDebugResponse() debugSignerResponse {
 		Version:            signerVersion,
 		Interfaces:         interfaces,
 		Recent:             recent,
+	}
+}
+
+func summarizePrefer(prefers map[string]string) string {
+	hasB, hasA := false, false
+	for _, value := range prefers {
+		if value == "B" {
+			hasB = true
+		} else {
+			hasA = true
+		}
+	}
+	switch {
+	case hasB && hasA:
+		return "mixed"
+	case hasB:
+		return "B"
+	default:
+		return "A"
 	}
 }
 

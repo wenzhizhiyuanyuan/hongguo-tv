@@ -69,17 +69,22 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	finalURL := req.URL.String()
 	host := req.URL.Hostname()
 	path := req.URL.Path
-	key := trialKey(req, body)
+	// 按剧指定签名：只使用指定的 A 或 B，不参与自动偏好/试错/回退。
+	if forced := requestOverride(req.Context(), req, body); forced != 0 {
+		return t.roundTripForced(req, body, hasBody, finalURL, host, path, forced)
+	}
+	// trial key 增加接口维度：不同接口的试错记录与预算互不影响。
+	key := path + "|" + trialKey(req, body)
 	trial := state.trial(key)
 
 	// allowNative：总开关与该接口开关都开启时才允许尝试外置签名 B；
 	// 关闭时固定走内置 A，且不改动全局 prefer，避免影响其它接口。
 	allowNative := state.pathEnabled(path)
-	prefer := state.preferChar()
+	prefer := state.preferCharFor(path)
 	if !allowNative {
 		prefer = 'A'
 	} else if prefer == 'B' && !nativeUsable() {
-		state.setPrefer('A')
+		state.setPreferFor(path, 'A')
 		prefer = 'A'
 	}
 	logger := attemptLogger{host: host, path: path, key: key, preferFrom: prefer}
@@ -166,9 +171,9 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	}
 	finish := func() *http.Response {
 		if lastFailed == 'A' {
-			state.setPrefer('B')
+			state.setPreferFor(path, 'B')
 		} else if lastFailed == 'B' {
-			state.setPrefer('A')
+			state.setPreferFor(path, 'A')
 		}
 		return takeLast()
 	}
@@ -185,7 +190,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	lastFailed = prefer
 	if !first.empty {
 		if allowNative {
-			state.setPrefer(first.used)
+			state.setPreferFor(path, first.used)
 		}
 		r := takeLast()
 		return r, nil
@@ -215,7 +220,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 					if trial.budgetExceeded() {
 						logger.line('B', true, statusOf(lastResp), 0, "budget")
 					} else {
-						state.setPrefer('B')
+						state.setPreferFor(path, 'B')
 						startRetry := time.Now()
 						retry, retryErr := do('B')
 						trial.addSpent(time.Since(startRetry))
@@ -231,7 +236,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 						lastResp = retry.resp
 						lastFailed = 'B'
 						if !retry.empty {
-							state.setPrefer(retry.used)
+							state.setPreferFor(path, retry.used)
 							r := takeLast()
 							return r, nil
 						}
@@ -249,7 +254,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 			if trial.budgetExceeded() {
 				logger.line('A', true, statusOf(lastResp), 0, "budget")
 			} else {
-				state.setPrefer('A')
+				state.setPreferFor(path, 'A')
 				start := time.Now()
 				fallback, fallbackErr := do('A')
 				trial.addSpent(time.Since(start))
@@ -265,7 +270,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 				lastResp = fallback.resp
 				lastFailed = 'A'
 				if !fallback.empty {
-					state.setPrefer('A')
+					state.setPreferFor(path, 'A')
 					r := takeLast()
 					return r, nil
 				}
@@ -285,7 +290,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 				logger.line('B', true, statusOf(lastResp), 0, "budget")
 				return takeLast(), nil
 			}
-			state.setPrefer('B')
+			state.setPreferFor(path, 'B')
 			start := time.Now()
 			bout, bErr := do('B')
 			trial.addSpent(time.Since(start))
@@ -301,7 +306,7 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 			lastResp = bout.resp
 			lastFailed = 'B'
 			if !bout.empty {
-				state.setPrefer(bout.used)
+				state.setPreferFor(path, bout.used)
 				r := takeLast()
 				return r, nil
 			}
@@ -325,6 +330,93 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 		return finish(), nil
 	}
 	return handleBEmpty()
+}
+
+// roundTripForced 处理按剧指定签名：只发送指定签名（A 或 B），失败不回退到另一种签名。
+// 指定外置遇到 200 空正文时，允许刷新同一外置令牌后重试一次，仍空则原样返回。
+func (t *transport) roundTripForced(req *http.Request, body []byte, hasBody bool, finalURL, host, path string, mode byte) (*http.Response, error) {
+	key := path + "|" + trialKey(req, body)
+	logger := attemptLogger{host: host, path: path, key: key, preferFrom: mode, forced: true}
+
+	send := func() (res *http.Response, empty bool, err error) {
+		start := time.Now()
+		var headers http.Header
+		if mode == 'B' {
+			if !nativeUsable() {
+				logger.line('B', false, 0, elapsedMS(start), "native_unavailable")
+				return nil, false, fmt.Errorf("外置签名不可用")
+			}
+			hdrs, resignErr := nativeResign(finalURL, body)
+			if resignErr != nil {
+				state.resignErr.Add(1)
+				logger.line('B', false, 0, elapsedMS(start), "resign_err")
+				return nil, false, fmt.Errorf("外置签名失败: %s", clipError(resignErr))
+			}
+			headers = req.Header.Clone()
+			for _, name := range signedHeaderNames {
+				if v := hdrs[name]; v != "" {
+					headers.Set(name, v)
+				} else {
+					headers.Del(name)
+				}
+			}
+		}
+		clone := cloneRequest(req, body, hasBody)
+		if headers != nil {
+			clone.Header = headers
+		}
+		res, roundErr := t.next.RoundTrip(clone)
+		if roundErr != nil {
+			logger.line(mode, false, 0, elapsedMS(start), "transport_err")
+			return nil, false, roundErr
+		}
+		bodyEmpty := readAndRestoreResponse(res)
+		empty = res.StatusCode == http.StatusOK && bodyEmpty
+		ev := "ok"
+		if empty {
+			if mode == 'A' {
+				ev = "empty_builtin"
+				state.emptyBuiltin.Add(1)
+			} else {
+				ev = "empty_native"
+				state.emptyNative.Add(1)
+			}
+		}
+		logger.line(mode, empty, res.StatusCode, elapsedMS(start), ev)
+		return res, empty, nil
+	}
+
+	res, empty, err := send()
+	if err != nil {
+		return nil, err
+	}
+	if mode == 'A' || !empty {
+		return res, nil
+	}
+	// 指定外置空正文：刷新同一外置令牌后重试一次，不回退内置。
+	now := time.Now()
+	if !state.canRefresh(now) {
+		logger.line('B', true, statusOf(res), 0, "refresh_skip")
+		return res, nil
+	}
+	state.markRefresh(now)
+	start := time.Now()
+	if refreshErr := nativeRefresh(); refreshErr != nil {
+		logger.line('B', true, statusOf(res), elapsedMS(start), "refresh_err")
+		return res, nil
+	}
+	logger.line('B', true, statusOf(res), elapsedMS(start), "refresh")
+	retry, _, retryErr := send()
+	if retryErr != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
+		return nil, retryErr
+	}
+	if res != nil && res.Body != nil {
+		_ = res.Body.Close()
+	}
+	return retry, nil
 }
 
 // ---- 请求/响应缓冲 ----
@@ -397,6 +489,7 @@ type attemptLogger struct {
 	path       string
 	key        string
 	preferFrom byte
+	forced     bool
 }
 
 func elapsedMS(start time.Time) int64 {
@@ -418,9 +511,15 @@ func (l attemptLogger) line(attempt byte, empty bool, status int, ms int64, ev s
 	if attempt != 'B' {
 		attempt = 'A'
 	}
-	line := fmt.Sprintf("[customsign] host=%s path=%s attempt=%c empty=%t status=%d ms=%d token=%t prefer=%c->%c key=%s ev=%s",
+	to := state.preferCharFor(l.path)
+	forced := ""
+	if l.forced {
+		forced = " forced=1"
+		to = l.preferFrom
+	}
+	line := fmt.Sprintf("[customsign] host=%s path=%s attempt=%c empty=%t status=%d ms=%d token=%t prefer=%c->%c key=%s ev=%s%s",
 		sanitizeLog(l.host, 80), sanitizeLog(l.path, 160), attempt, empty, status, ms,
-		state.tokenPresent.Load(), l.preferFrom, state.preferChar(), sanitizeLog(l.key, 48), ev)
+		state.tokenPresent.Load(), l.preferFrom, to, sanitizeLog(l.key, 48), ev, forced)
 	log.Print(line)
 	state.pushRecent(line)
 }

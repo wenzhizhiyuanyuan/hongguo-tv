@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	custom "github.com/aston314/hongguo-tv/core/internal/custom"
 )
 
 const (
@@ -383,7 +385,7 @@ func resolveMiniReelMediaWithMode(ctx context.Context, seriesID, vid, quality st
 	if err != nil {
 		return nil, err
 	}
-	token := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, "full", codecMode, contentType)
+	token := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, miniReelSignerTokenMode(seriesID, "full"), codecMode, contentType)
 	return resolveMiniReelMediaWithTokenMode(ctx, token, seriesID, vid, quality, fallback, codecMode, prepare, contentType)
 }
 
@@ -441,6 +443,8 @@ acquire:
 	}
 	if job == nil {
 		jobCtx, cancel := context.WithTimeout(context.Background(), 95*time.Second)
+		// 后台准备任务脱离请求取消，但仍继承该剧播放用途的指定签名覆盖。
+		jobCtx = custom.WithSeriesScope(jobCtx, seriesID, custom.ScopePlayback)
 		job = &miniReelMediaJob{Ready: make(chan struct{}), Accessed: time.Now(), Context: jobCtx, Cancel: cancel, CodecMode: codecMode, ContentType: contentType}
 		miniReelState.jobs[token] = job
 		go func() {
@@ -822,6 +826,16 @@ func miniReelCacheToken(seriesID, vid, quality string, fallback bool, mode strin
 
 func miniReelCacheTokenWithCodec(seriesID, vid, quality string, fallback bool, mode, codecMode string) string {
 	return miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, mode, codecMode, miniReelDefaultContentType)
+}
+
+// miniReelSignerTokenMode 把当前剧的播放签名覆盖拼进缓存命名空间：切换指定签名时
+// 不复用另一种签名准备的媒体；auto 保持原缓存键不变。
+func miniReelSignerTokenMode(seriesID, mode string) string {
+	tag := custom.SeriesOverrideTag(seriesID, custom.ScopePlayback)
+	if tag == "" {
+		return mode
+	}
+	return mode + "|" + tag
 }
 
 func miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality string, fallback bool, mode, codecMode, contentType string) string {

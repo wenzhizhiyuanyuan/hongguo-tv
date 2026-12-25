@@ -19,5 +19,11 @@ func customConfigure(dataDir string) {
 func customNewServeMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	custom.RegisterDebug(mux)
+	custom.RegisterSeriesSigner(mux)
 	return mux
+}
+
+// customWrapHandler 为本地 API 请求挂上「当前剧 + 用途」上下文，供按剧指定签名使用。
+func customWrapHandler(next http.Handler) http.Handler {
+	return custom.ScopeMiddleware(next)
 }

@@ -66,7 +66,7 @@ func resolveMiniReelMediaRangeQualityMode(ctx context.Context, seriesID, vid, qu
 	if err != nil {
 		return nil, err
 	}
-	token := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, "range", codecMode, contentType)
+	token := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, miniReelSignerTokenMode(seriesID, "range"), codecMode, contentType)
 	result, err := resolveMiniReelMediaWithTokenMode(ctx, token, seriesID, vid, quality, fallback, codecMode, prepareMiniReelRangeMedia, contentType)
 	if err == nil {
 		return result, nil
