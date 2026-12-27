@@ -3,6 +3,7 @@ package custom
 // series_api.go — 按剧指定签名接口 /api/v1/signer/series（进程内，不持久化）。
 //
 //	GET  ?series_id=<id> : 返回该剧 detail / playback 两处当前模式（默认 auto）
+//	                       以及 playback 实际生效的签名方式 effective_playback（builtin / external）
 //	POST {series_id, scope:"detail"|"playback", mode:"auto"|"builtin"|"external"}
 //
 // 与全局设置接口 /api/v1/debug/signer 相互独立：这里只影响指定剧的指定用途。
@@ -15,14 +16,15 @@ import (
 )
 
 type seriesSignerResponse struct {
-	OK       bool     `json:"ok"`
-	SeriesID string   `json:"series_id,omitempty"`
-	Scope    string   `json:"scope,omitempty"`
-	Mode     string   `json:"mode,omitempty"`
-	Detail   string   `json:"detail"`
-	Playback string   `json:"playback"`
-	Modes    []string `json:"modes"`
-	Error    string   `json:"error,omitempty"`
+	OK                bool     `json:"ok"`
+	SeriesID          string   `json:"series_id,omitempty"`
+	Scope             string   `json:"scope,omitempty"`
+	Mode              string   `json:"mode,omitempty"`
+	Detail            string   `json:"detail"`
+	Playback          string   `json:"playback"`
+	EffectivePlayback string   `json:"effective_playback,omitempty"`
+	Modes             []string `json:"modes"`
+	Error             string   `json:"error,omitempty"`
 }
 
 type seriesSignerRequest struct {
@@ -33,12 +35,30 @@ type seriesSignerRequest struct {
 
 func newSeriesSignerResponse(seriesID string) seriesSignerResponse {
 	return seriesSignerResponse{
-		OK:       true,
-		SeriesID: seriesID,
-		Detail:   SeriesOverrideFor(seriesID, ScopeDetail),
-		Playback: SeriesOverrideFor(seriesID, ScopePlayback),
-		Modes:    append([]string(nil), seriesOverrideModes...),
+		OK:                true,
+		SeriesID:          seriesID,
+		Detail:            SeriesOverrideFor(seriesID, ScopeDetail),
+		Playback:          SeriesOverrideFor(seriesID, ScopePlayback),
+		EffectivePlayback: effectivePlaybackFor(seriesID),
+		Modes:             append([]string(nil), seriesOverrideModes...),
 	}
+}
+
+// effectivePlaybackFor 返回该剧 playback 作用域当前实际生效的签名方式（builtin / external）。
+// 判定与 transport.roundTripWhitelisted 一致：按剧强制优先，否则看播放核心接口的
+// 全局开关、native 可用性与当前偏好；auto 只是策略，这里只输出真正生效的一方。
+func effectivePlaybackFor(seriesID string) string {
+	switch SeriesOverrideFor(seriesID, ScopePlayback) {
+	case ModeBuiltin:
+		return ModeBuiltin
+	case ModeExternal:
+		return ModeExternal
+	}
+	const playbackPath = "/novel/player/video_detail/v1/"
+	if state.pathEnabled(playbackPath) && nativeUsable() && state.preferCharFor(playbackPath) == 'B' {
+		return ModeExternal
+	}
+	return ModeBuiltin
 }
 
 // RegisterSeriesSigner 注册按剧签名覆盖接口。
