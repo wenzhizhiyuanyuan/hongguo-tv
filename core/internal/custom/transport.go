@@ -1,18 +1,20 @@
 package custom
 
-// transport.go — http.RoundTripper 包装：白名单请求按 A/B 偏好重签 + 200 空响应恢复链。
+// transport.go — http.RoundTripper 包装：自动模式下 A/B 签名失败即切换重试。
 //
-// 行为（实现说明 §3.3 / §9 L3）：
+// 行为：
 //   - 非白名单请求逐字节透传（不读 body、不缓冲响应）；
-//   - 白名单请求缓冲请求体（≤8MiB）与响应体（≤8MiB）用于判定「200 空正文」；
-//   - 默认偏好 A（内置 Go 签名，原 headers 原样发送）；A 空则切 B（SignURL 真签名）；
-//   - B 空则按 60s 限频刷新 mssdk 令牌后重签重发一次；仍空且本次未试过 A 则回退 A 一次；
-//   - 每次外层请求最多 1 次 B 尝试 + 1 次刷新 + 1 次 A 回退，额外预算 4s；
-//   - 偏好只在成功后写入本轮成功签名方，失败路径按最后一次失败的对侧翻转；
+//   - 白名单请求缓冲请求体（≤8MiB）与响应体（≤8MiB）用于判定响应是否有效；
+//   - 自动模式：按该接口偏好先发一次；只要没拿到有效响应（200 空正文、非 200、
+//     超时或连接错误）就换另一种签名重发一次；成功后记住生效签名方；
+//   - 单次尝试 10s 超时，避免一次挂起拖死整个请求；两种签名都失败且 B 失败过时，
+//     按 60s 限频刷新 mssdk 令牌后再给 B 一次机会；
+//   - 按剧强制指定内置/外置时只发指定签名，失败不回退到另一种签名；
 //   - panic 兜底：回退 next.RoundTrip，签名层不得成为新的崩溃源。
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -21,7 +23,10 @@ import (
 	"time"
 )
 
-const maxBufferedBody = 8 << 20
+const (
+	maxBufferedBody = 8 << 20
+	attemptTimeout  = 10 * time.Second
+)
 
 type multiReadCloser struct {
 	io.Reader
@@ -38,6 +43,8 @@ type outcome struct {
 	resp      *http.Response
 	empty     bool
 	status    int
+	err       error
+	ok        bool
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -73,9 +80,8 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 	if forced := requestOverride(req.Context(), req, body); forced != 0 {
 		return t.roundTripForced(req, body, hasBody, finalURL, host, path, forced)
 	}
-	// trial key 增加接口维度：不同接口的试错记录与预算互不影响。
+	// 日志归并键增加接口维度，便于区分不同接口的尝试记录。
 	key := path + "|" + trialKey(req, body)
-	trial := state.trial(key)
 
 	// allowNative：总开关与该接口开关都开启时才允许尝试外置签名 B；
 	// 关闭时固定走内置 A，且不改动全局 prefer，避免影响其它接口。
@@ -113,223 +119,134 @@ func (t *transport) roundTripWhitelisted(req *http.Request) (resp *http.Response
 		return out, 'B', ""
 	}
 
-	do := func(requested byte) (outcome, error) {
+	do := func(requested byte) outcome {
 		start := time.Now()
 		headers, used, errEvent := signHeaders(requested)
 		clone := cloneRequest(req, body, hasBody)
+		ctx, cancel := context.WithTimeout(clone.Context(), attemptTimeout)
+		clone = clone.WithContext(ctx)
 		if headers != nil {
 			clone.Header = headers
 		}
 		res, roundErr := t.next.RoundTrip(clone)
 		if roundErr != nil {
+			cancel()
 			logger.line(requested, false, 0, elapsedMS(start), "transport_err")
-			return outcome{requested: requested, used: used}, roundErr
+			return outcome{requested: requested, used: used, err: roundErr}
 		}
+		// 响应体先完整缓冲进内存，再取消超时上下文，保证上层后续读取不受影响。
 		bodyEmpty := readAndRestoreResponse(res)
+		cancel()
 		empty := res.StatusCode == http.StatusOK && bodyEmpty
+		ok := res.StatusCode == http.StatusOK && !bodyEmpty
 		ev := errEvent
 		if ev == "" {
-			if empty {
+			switch {
+			case empty:
 				if used == 'A' {
 					ev = "empty_builtin"
 				} else {
 					ev = "empty_native"
 				}
-			} else {
+			case ok:
 				ev = "ok"
+			default:
+				ev = fmt.Sprintf("http_%d", res.StatusCode)
 			}
 		}
 		if empty {
-			trial.markTried(used)
-			if requested == 'B' {
-				trial.markTried('B')
-			}
 			if used == 'A' {
 				state.emptyBuiltin.Add(1)
 			} else {
 				state.emptyNative.Add(1)
 			}
-		} else if errEvent != "" {
-			trial.markTried(requested)
 		}
 		logger.line(requested, empty, res.StatusCode, elapsedMS(start), ev)
-		return outcome{requested: requested, used: used, resp: res, empty: empty, status: res.StatusCode}, nil
+		return outcome{requested: requested, used: used, resp: res, empty: empty,
+			status: res.StatusCode, err: roundErr, ok: ok}
 	}
-
-	var lastResp *http.Response
-	lastFailed := byte(0)
 
 	closeResp := func(r *http.Response) {
 		if r != nil && r.Body != nil {
 			_ = r.Body.Close()
 		}
 	}
-	takeLast := func() *http.Response {
-		r := lastResp
-		lastResp = nil
-		return r
-	}
-	finish := func() *http.Response {
-		if lastFailed == 'A' {
-			state.setPreferFor(path, 'B')
-		} else if lastFailed == 'B' {
-			state.setPreferFor(path, 'A')
+	// result 从尝试记录里挑出可交给上层的响应，关闭其余响应；全是传输错误时返回最后一次错误。
+	result := func(attempts ...outcome) (*http.Response, error) {
+		var err error
+		var chosen *http.Response
+		for _, o := range attempts {
+			if o.err != nil {
+				err = o.err
+			}
+			if chosen == nil && o.resp != nil {
+				chosen = o.resp
+			} else {
+				closeResp(o.resp)
+			}
 		}
-		return takeLast()
+		if chosen != nil {
+			return chosen, nil
+		}
+		return nil, err
+	}
+	remember := func(o outcome) {
+		if allowNative {
+			state.setPreferFor(path, o.used)
+		}
 	}
 
 	// ---- 首轮：按当前偏好发送 ----
-	first, firstErr := do(prefer)
-	if firstErr != nil {
-		if first.resp != nil {
-			closeResp(first.resp)
-		}
-		return nil, firstErr
-	}
-	lastResp = first.resp
-	lastFailed = prefer
-	if !first.empty {
-		if allowNative {
-			state.setPreferFor(path, first.used)
-		}
-		r := takeLast()
-		return r, nil
+	first := do(prefer)
+	if first.ok {
+		remember(first)
+		return first.resp, nil
 	}
 
-	refreshed := false
-
-	// handleBEmpty 处理「B 签名请求得到 200 空正文」：
-	// 刷新令牌（60s 限频、共用 4s 预算）→ 重签重发 B 一次 → 仍空且 A 未试则回退 A 一次。
-	handleBEmpty := func() (*http.Response, error) {
-		lastFailed = 'B'
-		now := time.Now()
-		if !refreshed && state.canRefresh(now) {
-			if trial.budgetExceeded() {
-				logger.line('B', true, statusOf(lastResp), 0, "budget")
-			} else {
-				refreshed = true
-				state.markRefresh(now)
-				start := time.Now()
-				refreshErr := nativeRefresh()
-				elapsed := time.Since(start)
-				trial.addSpent(elapsed)
-				if refreshErr != nil {
-					logger.line('B', true, statusOf(lastResp), elapsedMS(start), "refresh_err")
-				} else {
-					logger.line('B', true, statusOf(lastResp), elapsedMS(start), "refresh")
-					if trial.budgetExceeded() {
-						logger.line('B', true, statusOf(lastResp), 0, "budget")
-					} else {
-						state.setPreferFor(path, 'B')
-						startRetry := time.Now()
-						retry, retryErr := do('B')
-						trial.addSpent(time.Since(startRetry))
-						if retryErr != nil {
-							closeResp(lastResp)
-							lastResp = nil
-							if retry.resp != nil {
-								closeResp(retry.resp)
-							}
-							return nil, retryErr
-						}
-						closeResp(lastResp)
-						lastResp = retry.resp
-						lastFailed = 'B'
-						if !retry.empty {
-							state.setPreferFor(path, retry.used)
-							r := takeLast()
-							return r, nil
-						}
-						if retry.used != 'B' {
-							// 重签失败退化到 A 且仍空：A 已试过。
-							return finish(), nil
-						}
-					}
-				}
-			}
-		}
-
-		// 仍空：本次未试过 A 则回退 A 一次。
-		if !trial.alreadyTried('A') {
-			if trial.budgetExceeded() {
-				logger.line('A', true, statusOf(lastResp), 0, "budget")
-			} else {
-				state.setPreferFor(path, 'A')
-				start := time.Now()
-				fallback, fallbackErr := do('A')
-				trial.addSpent(time.Since(start))
-				if fallbackErr != nil {
-					closeResp(lastResp)
-					lastResp = nil
-					if fallback.resp != nil {
-						closeResp(fallback.resp)
-					}
-					return nil, fallbackErr
-				}
-				closeResp(lastResp)
-				lastResp = fallback.resp
-				lastFailed = 'A'
-				if !fallback.empty {
-					state.setPreferFor(path, 'A')
-					r := takeLast()
-					return r, nil
-				}
-			}
-		}
-		return finish(), nil
-	}
-
+	// ---- 失败：自动模式切换另一种签名重试一次 ----
+	var other byte = 'A'
 	if prefer == 'A' {
-		// 该接口未启用外置签名：只用内置 A，不尝试 B，也不改 prefer。
+		other = 'B'
+	}
+	if other == 'B' && (!allowNative || !nativeUsable()) {
 		if !allowNative {
-			return takeLast(), nil
+			return result(first)
 		}
-		// A 空：native 可用且本集未试过 B → 切 B 重发一次。
-		if nativeUsable() && !trial.alreadyTried('B') {
-			if trial.budgetExceeded() {
-				logger.line('B', true, statusOf(lastResp), 0, "budget")
-				return takeLast(), nil
-			}
-			state.setPreferFor(path, 'B')
-			start := time.Now()
-			bout, bErr := do('B')
-			trial.addSpent(time.Since(start))
-			if bErr != nil {
-				closeResp(lastResp)
-				lastResp = nil
-				if bout.resp != nil {
-					closeResp(bout.resp)
-				}
-				return nil, bErr
-			}
-			closeResp(lastResp)
-			lastResp = bout.resp
-			lastFailed = 'B'
-			if !bout.empty {
-				state.setPreferFor(path, bout.used)
-				r := takeLast()
-				return r, nil
-			}
-			if bout.used != 'B' {
-				// 重签失败已按 A 发送且仍空；A 本轮已试过。
-				return finish(), nil
-			}
-			return handleBEmpty()
-		}
-		if nativeUsable() && trial.alreadyTried('B') {
-			// 本集此前已试过 A、B；按失败路径翻转偏好。
-			return finish(), nil
-		}
-		// B 不可用/未启用：不回退也不翻转，保持 A。
-		return takeLast(), nil
+		state.setPreferFor(path, 'A')
+		return result(first)
+	}
+	second := do(other)
+	if second.ok {
+		closeResp(first.resp)
+		remember(second)
+		return second.resp, nil
 	}
 
-	// prefer == 'B'
-	if first.used != 'B' {
-		// 首轮 B 重签失败退化到 A 且仍空；B 已试、A 也已试。
-		return finish(), nil
+	// 两种签名都失败：B 曾尝试过且允许刷新令牌时，再给 B 一次机会。
+	if allowNative && nativeUsable() && (first.used == 'B' || second.used == 'B') && state.canRefresh(time.Now()) {
+		now := time.Now()
+		state.markRefresh(now)
+		start := time.Now()
+		if refreshErr := nativeRefresh(); refreshErr != nil {
+			logger.line('B', true, statusOf(second.resp), elapsedMS(start), "refresh_err")
+		} else {
+			logger.line('B', true, statusOf(second.resp), elapsedMS(start), "refresh")
+			retry := do('B')
+			if retry.ok {
+				closeResp(first.resp)
+				closeResp(second.resp)
+				remember(retry)
+				return retry.resp, nil
+			}
+			state.setPreferFor(path, other)
+			return result(retry, second, first)
+		}
 	}
-	return handleBEmpty()
+	// 两侧都失败：下次换另一侧优先，避免连续卡在同一签名上。
+	if allowNative {
+		state.setPreferFor(path, other)
+	}
+	return result(second, first)
 }
 
 // roundTripForced 处理按剧指定签名：只发送指定签名（A 或 B），失败不回退到另一种签名。
@@ -362,15 +279,19 @@ func (t *transport) roundTripForced(req *http.Request, body []byte, hasBody bool
 			}
 		}
 		clone := cloneRequest(req, body, hasBody)
+		ctx, cancel := context.WithTimeout(clone.Context(), attemptTimeout)
+		clone = clone.WithContext(ctx)
 		if headers != nil {
 			clone.Header = headers
 		}
 		res, roundErr := t.next.RoundTrip(clone)
 		if roundErr != nil {
+			cancel()
 			logger.line(mode, false, 0, elapsedMS(start), "transport_err")
 			return nil, false, roundErr
 		}
 		bodyEmpty := readAndRestoreResponse(res)
+		cancel()
 		empty = res.StatusCode == http.StatusOK && bodyEmpty
 		ev := "ok"
 		if empty {

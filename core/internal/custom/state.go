@@ -1,11 +1,10 @@
 package custom
 
-// state.go — 偏好、计数、同集去重表、日志环与同集 key 提取。
+// state.go — 偏好、计数、日志环与同集 key 提取。
 //
 // 约定：
 //   - prefer 初始 0 = A（内置优先，用户明确要求），1 = B（native .so 真签名）；
-//   - 同集去重表 TTL 10 分钟、容量 256；每次 B 尝试 / 令牌刷新 / A 回退累计耗时，
-//     超过 4s 额外预算后不再做任何额外尝试。
+//   - 自动模式下任何失败都切换另一种签名重试，单次尝试 10s 超时。
 
 import (
 	"bytes"
@@ -21,9 +20,6 @@ import (
 const (
 	signerVersion = "customsign-1"
 
-	trialTTL         = 10 * time.Minute
-	trialMaxEntries  = 256
-	extraBudget      = 4 * time.Second
 	refreshMinPeriod = 60 * time.Second
 	recentLogLimit   = 50
 	keyBodyLimit     = 64 << 10
@@ -31,60 +27,6 @@ const (
 
 // signedHeaderNames 是签名器负责替换的 6 个请求头（小写）。
 var signedHeaderNames = []string{"x-gorgon", "x-medusa", "x-helios", "x-khronos", "x-argus", "x-ladon"}
-
-type trialInfo struct {
-	mu         sync.Mutex
-	triedA     bool
-	triedB     bool
-	extraSpent time.Duration
-	touched    time.Time
-}
-
-func (t *trialInfo) markTried(signer byte) {
-	t.mu.Lock()
-	if signer == 'B' {
-		t.triedB = true
-	} else {
-		t.triedA = true
-	}
-	t.mu.Unlock()
-}
-
-func (t *trialInfo) alreadyTried(signer byte) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if signer == 'B' {
-		return t.triedB
-	}
-	return t.triedA
-}
-
-func (t *trialInfo) budgetExceeded() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.extraSpent > extraBudget
-}
-
-func (t *trialInfo) addSpent(d time.Duration) {
-	t.mu.Lock()
-	if d > 0 {
-		t.extraSpent += d
-	}
-	t.touched = time.Now()
-	t.mu.Unlock()
-}
-
-func (t *trialInfo) touch(now time.Time) {
-	t.mu.Lock()
-	t.touched = now
-	t.mu.Unlock()
-}
-
-func (t *trialInfo) lastTouched() time.Time {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.touched
-}
 
 type runtimeState struct {
 	enabled atomic.Bool
@@ -103,9 +45,6 @@ type runtimeState struct {
 	refreshAtMu   sync.Mutex
 	lastRefreshAt string
 
-	trialsMu sync.Mutex
-	trials   map[string]*trialInfo
-
 	logMu  sync.Mutex
 	recent []string
 
@@ -118,7 +57,7 @@ type runtimeState struct {
 }
 
 func newRuntimeState() *runtimeState {
-	return &runtimeState{trials: map[string]*trialInfo{}}
+	return &runtimeState{}
 }
 
 func (s *runtimeState) preferCharFor(path string) byte {
@@ -194,47 +133,6 @@ func (s *runtimeState) recentLogs() []string {
 	out := make([]string, len(s.recent))
 	copy(out, s.recent)
 	return out
-}
-
-// trial 返回该集在本进程内的去重记录（不存在则创建）。
-func (s *runtimeState) trial(key string) *trialInfo {
-	now := time.Now()
-	s.trialsMu.Lock()
-	defer s.trialsMu.Unlock()
-	if s.trials == nil {
-		s.trials = map[string]*trialInfo{}
-	}
-	if existing, ok := s.trials[key]; ok {
-		if now.Sub(existing.lastTouched()) < trialTTL {
-			existing.touch(now)
-			return existing
-		}
-		delete(s.trials, key)
-	}
-	if len(s.trials) >= trialMaxEntries {
-		for k, item := range s.trials {
-			if now.Sub(item.lastTouched()) >= trialTTL {
-				delete(s.trials, k)
-			}
-		}
-		for len(s.trials) >= trialMaxEntries {
-			var oldestKey string
-			var oldest time.Time
-			for k, item := range s.trials {
-				t := item.lastTouched()
-				if oldestKey == "" || t.Before(oldest) {
-					oldestKey, oldest = k, t
-				}
-			}
-			if oldestKey == "" {
-				break
-			}
-			delete(s.trials, oldestKey)
-		}
-	}
-	entry := &trialInfo{touched: now}
-	s.trials[key] = entry
-	return entry
 }
 
 // ---- 白名单 ----
