@@ -27,9 +27,10 @@
     aiSearchModal: '#ai-search-input, .ai-search-modal-action',
     searchFilters: '.search-filter, .filter-toggle',
     searchResults: '.search-result-card',
+    searchReservationItems: '.search-reservation-row, #search-reservation-retry',
     listRetry: '.list-retry',
     rankPanels: '.rank-panel',
-    rankFilters: '.rank-filter-toggle, .rank-filter-open.is-inline',
+    rankFilters: '.rank-filter-toggle',
     discussion: '.discussion-item, .discussion-reply, .discussion-action, .discussion-close, #discussion-input',
     reservationItems: '.reservation-row',
     publicationActions: '.publication-action',
@@ -44,7 +45,6 @@
     radarGrowthItems: '.radar-growth-row',
     rankSubnav: '.rank-subtab',
     rankItems: '.rank-row',
-    rankActions: '.rank-row-play, .rank-row-detail, .rank-row-actor',
     newTabs: '.new-tab',
     newFilters: '.new-filter',
     newItems: '.new-card',
@@ -309,6 +309,7 @@
   // than the mutation response. Keep a short, account-scoped confirmation so
   // the series selector and reservation page do not contradict each other.
   var reservationOverrides = Object.create(null);
+  var reservationConfirmation = null;
   var reservationOverrideTTL = 5 * 60 * 1000;
   var seasonControlID = '';
   var seasonControlState = '';
@@ -341,6 +342,15 @@
   var searchFilters = { genre: '', sort: 'hot_score' };
   var searchKind = 'browse';
   var searchItems = [];
+  var searchReservationSection = document.getElementById('search-reservation-section');
+  var searchReservationList = document.getElementById('search-reservation-list');
+  var searchReservationStatus = document.getElementById('search-reservation-status');
+  var searchReservationRetry = document.getElementById('search-reservation-retry');
+  var searchReservationGeneration = 0;
+  var searchReservationIDs = Object.create(null);
+  var reservationSearch = window.HongguoReservationSearch.create({
+    request: function (offset, signal) { return fetchData('/api/v1/lists/reservation-rank?offset=' + offset, signal ? {signal:signal} : {}); }
+  });
   var rankPage = document.getElementById('rank-page');
   var rankList = document.getElementById('rank-list');
   var newPage = document.getElementById('new-page');
@@ -357,6 +367,8 @@
   var reservationRankStateRequest = null;
   var reservationRankStateGeneration = 0;
   var reservationRankStateKnown = false;
+  var reservationRankStates = Object.create(null);
+  var reservationRankStateComplete = false;
   var rankOptions = [];
   var rankSelection = { rank: 'all', rank_sub: 'ranklist_hot_play_sc', rank_panel: '' };
   var rankFilterOpen = false;
@@ -374,7 +386,7 @@
   var radarRequest = null;
   var radarGeneration = 0;
   var reservationMode = 'online';
-  var followView = 'follow';
+  var followView = 'reservations';
   var reservationCounts = { online: null, upcoming: null };
   var activeSearchQuery = '';
   var searchSuggestionTimer = null;
@@ -648,7 +660,7 @@
     if (pager.error) {
       var text = node.querySelector('span');
       if (!text) { node.innerHTML = ''; text = document.createElement('span'); node.appendChild(text); }
-      text.textContent = uiText('content.loadFailed', '加载失败：{error}', { error: localizedError(pager.error, 'common.networkFailed', '连接失败') });
+      text.textContent = uiText('content.loadFailed', '加载失败：{error}', { error: String(pager.error) });
       var retry = node.querySelector('button');
       if (!retry) {
         retry = document.createElement('button'); retry.className = 'list-retry'; setActionButton(retry, uiText('common.retry', '重试'), 'icon-retry', 'common.retry'); retry.dataset.focus = id + '-retry'; retry.__pager = pager;
@@ -678,7 +690,7 @@
   }
   function createListPager(endpoint, container, selector, id, render, metadata, prefetchPages) {
     var pager = HongguoPagination.create({
-      request: function (params, signal) { var requestParams = Object.assign({}, params); if (endpoint === '/api/v1/follow') delete requestParams.shown; return fetchData((pager.endpoint || endpoint) + '?' + new URLSearchParams(requestParams).toString(), signal ? { signal: signal } : {}); },
+      request: function (params, signal) { var requestParams = Object.assign({}, params); if (endpoint === '/api/v1/lists/reservation-rank') return reservationSearch.getPage(requestParams.offset); if (endpoint === '/api/v1/follow') delete requestParams.shown; return fetchData((pager.endpoint || endpoint) + '?' + new URLSearchParams(requestParams).toString(), signal ? { signal: signal } : {}); },
       clear: function () { if (container) renderMessage(container, 'list-empty', uiText('common.loading', '正在加载…')); },
       render: function (items, append, p) {
         if (items.length && container) container.querySelectorAll('.list-empty, .calendar-empty, .search-result-empty, .rank-empty').forEach(function (node) { node.remove(); });
@@ -769,6 +781,8 @@
     var bottom = discussionOpen ? document.getElementById('discussion-scroll').getBoundingClientRect().bottom : mainSurface.getBoundingClientRect().bottom;
     var page = pager.container.closest('.page-workspace');
     if (page) bottom = Math.min(bottom, page.getBoundingClientRect().bottom);
+    var rankPort = pager.container.closest('#rank-list-scroll');
+    if (rankPort && !desktopShell) bottom = Math.min(bottom, rankPort.getBoundingClientRect().bottom);
     if (last.getBoundingClientRect().bottom < bottom + 280) pager.load();
   }
   function listBoundary(pager, current, direction, focusAnchor) {
@@ -1343,10 +1357,10 @@
     if (element.classList.contains('filter-toggle')) return 'searchFilters';
     if (element.classList.contains('search-filter')) return 'searchFilters';
     if (element.classList.contains('search-result-card')) return 'searchResults';
+    if (element.classList.contains('search-reservation-row') || element.id === 'search-reservation-retry') return 'searchReservationItems';
     if (element.classList.contains('list-retry')) return 'listRetry';
     if (element.classList.contains('rank-panel')) return 'rankPanels';
-    if (element.classList.contains('rank-filter-toggle') ||
-        (element.classList.contains('rank-filter-open') && element.classList.contains('is-inline'))) return 'rankFilters';
+    if (element.classList.contains('rank-filter-toggle')) return 'rankFilters';
     if (element.classList.contains('reservation-row')) return 'reservationItems';
     if (element.classList.contains('new-reservation-row')) return 'newReservationItems';
     if (element.classList.contains('publication-action')) return 'publicationActions';
@@ -1356,7 +1370,6 @@
     if (element.classList.contains('rank-filter-open')) return 'rankTabs';
     if (element.classList.contains('rank-subtab')) return 'rankSubnav';
     if (element.classList.contains('rank-row')) return 'rankItems';
-    if (element.classList.contains('rank-row-play') || element.classList.contains('rank-row-detail') || element.classList.contains('rank-row-actor')) return 'rankActions';
     if (element.classList.contains('radar-refresh')) return 'radarRefresh';
     if (element.dataset && element.dataset.radarOfficial) return 'radarOfficialTabs';
     if (element.dataset && element.dataset.radarMetric) return 'radarGrowthMetrics';
@@ -1544,7 +1557,11 @@
   function belowSearchDiscovery() { return firstSearchAiReset() || firstSearchFilter() || firstSearchResult() || firstVisible('#search-pagination .list-retry') || firstSearchAction(); }
 
   function firstSearchResult() {
-    return firstVisible('.search-result-card');
+    return firstVisible('.search-reservation-row') || firstVisible('#search-reservation-retry') || firstVisible('.search-result-card');
+  }
+  function lastSearchReservation() {
+    var rows = focusables('.search-reservation-row');
+    return firstVisible('#search-reservation-retry') || rows[rows.length - 1] || null;
   }
 
   function firstSearchAiReset() {
@@ -1560,7 +1577,7 @@
   function firstRadarOfficialRow() { return firstVisible('.radar-official-row'); }
   function firstRadarGrowthRow() { return firstVisible('.radar-growth-row'); }
   function firstRankSubtab() { return firstVisible('.rank-subtab'); }
-  function firstRankFilterToggle() { return firstVisible('#rank-filter-toggle, #rank-filter-open.is-inline'); }
+  function firstRankFilterToggle() { return firstVisible('#rank-filter-toggle'); }
   function firstRankFilterEntry() {
     return firstVisible('.rank-panel') || firstRankFilterToggle() || firstVisible('.rank-subtab.is-active') || firstRankTab();
   }
@@ -1926,12 +1943,19 @@
     if (zone === 'searchFilters') {
       return moveSearchFilter(current, direction);
     }
+    if (zone === 'searchReservationItems') {
+      if (direction === 'up') return moveWithinZone(zone, current, direction) || lastSearchDiscovery() || firstVisible('.search-history-action') || firstSearchAction();
+      if (direction === 'down') return moveWithinZone(zone, current, direction) || firstVisible('.search-result-card') || firstVisible('#search-pagination .list-retry');
+      if (direction === 'right') return current.querySelector('.publication-action');
+      if (direction === 'left') return activeSidebar();
+      return null;
+    }
     if (zone === 'searchResults') {
       if (direction === 'left' || direction === 'right') {
         var resultTarget = moveGrid('.search-result-card', current, direction);
         return resultTarget || (direction === 'left' ? activeSidebar() : null);
       }
-      if (direction === 'up') return moveGrid('.search-result-card', current, direction) || firstSearchAiReset() ||
+      if (direction === 'up') return moveGrid('.search-result-card', current, direction) || lastSearchReservation() || firstSearchAiReset() ||
         lastSearchFilter() || lastSearchDiscovery() || firstVisible('.search-history-action') || searchInput;
       if (direction === 'down') return moveGrid('.search-result-card', current, direction) || listBoundary(searchPager, current, direction);
       return null;
@@ -1955,6 +1979,7 @@
       if (!row) return direction === 'left' || direction === 'up' ? firstVisible('.reservation-tab.is-active') : null;
       if (direction === 'left') return row;
       if (direction === 'up' || direction === 'down') {
+        if (row.classList.contains('search-reservation-row')) return moveFrom(row, direction);
         var newReservations = row.classList.contains('new-reservation-row');
         var reservations = row.classList.contains('reservation-row');
         var selector = newReservations ? '.new-reservation-row' : reservations ? '.reservation-row' : '.calendar-row';
@@ -2287,7 +2312,7 @@
       return null;
     }
     if (zone === 'rankFilters') {
-      if (direction === 'up') return current.classList.contains('is-inline') ? firstVisible('.rank-tab.is-active') || firstRankView() : firstVisible('.rank-subtab.is-active') || firstVisible('.rank-tab.is-active') || activeSidebar();
+      if (direction === 'up') return firstVisible('.rank-subtab.is-active') || firstVisible('.rank-tab.is-active') || activeSidebar();
       if (direction === 'down' || direction === 'right') return firstVisible('.rank-panel') || firstRankRow() || firstVisible('#rank-pagination .list-retry');
       if (direction === 'left') return firstVisible('.rank-subtab.is-active') || activeSidebar();
       return null;
@@ -2303,15 +2328,6 @@
       if (direction === 'up') return moveWithinZone(zone, current, direction) || firstRankFilterEntry();
       if (direction === 'down') return moveWithinZone(zone, current, direction) || listBoundary(rankPager, current, direction);
       if (direction === 'left') return firstVisible('.rank-subtab.is-active');
-      if (direction === 'right') return current.querySelector('.rank-row-play, .rank-row-actor');
-      return null;
-    }
-    if (zone === 'rankActions') {
-      var row = current.closest('.rank-row');
-      if (direction === 'left') return row;
-      if (direction === 'up' && current.classList.contains('rank-row-detail')) return row.querySelector('.rank-row-play');
-      if (direction === 'down' && current.classList.contains('rank-row-play')) return row.querySelector('.rank-row-detail');
-      if (direction === 'up' || direction === 'down') return moveGrid('.rank-row', row, direction) || (direction === 'down' ? listBoundary(rankPager, row, direction, current) : firstRankFilterEntry());
       return null;
     }
     if (zone === 'newTabs') {
@@ -2836,15 +2852,19 @@
       var drama = Object.assign({}, item.drama || {}, { series_id: (item.drama && item.drama.series_id) || item.series_id, title: (item.drama && item.drama.title) || item.title });
       var row = document.createElement('button'); row.type = 'button'; row.className = 'follow-notification-row follow-notification-play' + (item.read ? '' : ' is-unread'); row.dataset.notificationId = item.id || '';
       row.dataset.focus = 'follow-notice-play-' + item.id;
-      setContentLabel(row, uiText('ui.playLabel', '播放：') + (drama.title || item.title || uiText('app.name', '短剧')));
-      var image = document.createElement('img'); image.className = 'follow-notification-image'; image.alt = drama.title || uiText('app.name', '短剧'); setCover(image, drama);
+      var titleText = drama.title || item.title || uiText('ui.dramaUpdate', '短剧更新');
+      // Stored notification messages commonly repeat the title in book-title
+      // brackets. Show the actual event once under the drama title.
+      var messageText = String(item.message || '').trim();
+      var titlePrefix = '《' + (item.title || drama.title || '') + '》';
+      if (messageText.indexOf(titlePrefix) === 0) messageText = messageText.slice(titlePrefix.length).trim();
+      if (!messageText) messageText = item.kind === 'reservation_online' ? uiText('ui.reservationNotification', '预约提醒') : uiText('ui.newDramaUpdate', '有新的短剧更新');
+      setContentLabel(row, uiText('ui.playLabel', '播放：') + titleText + ' · ' + messageText);
+      var image = document.createElement('img'); image.className = 'follow-notification-image'; image.alt = titleText; setCover(image, drama);
       var copy = document.createElement('span'); copy.className = 'follow-notification-copy-block';
-      var title = document.createElement('strong'); title.className = 'follow-notification-title'; setContentText(title, drama.title || uiText('ui.dramaUpdate', '短剧更新'));
-      var meta = document.createElement('span'); meta.className = 'follow-notification-meta'; meta.textContent = dramaMeta(drama);
-      var intro = document.createElement('span'); intro.className = 'follow-notification-intro'; setContentText(intro, drama.intro || uiText('ui.noIntro', '暂无简介'));
-      var heat = document.createElement('span'); heat.className = 'follow-notification-heat'; heat.textContent = drama.heat || drama.favorite_text || drama.like_text || '';
-      var message = document.createElement('span'); message.className = 'follow-notification-message'; message.textContent = item.message || '';
-      copy.appendChild(title); copy.appendChild(meta); copy.appendChild(intro); copy.appendChild(heat); copy.appendChild(message);
+      var title = document.createElement('strong'); title.className = 'follow-notification-title'; setContentText(title, titleText);
+      var message = document.createElement('span'); message.className = 'follow-notification-message'; setContentText(message, messageText);
+      copy.appendChild(title); copy.appendChild(message);
       var time = document.createElement('time'); time.className = 'follow-notification-time'; time.textContent = formatNotificationTime(item.created_at);
       var content = document.createElement('span'); content.className = 'follow-notification-play-content';
       content.appendChild(image); content.appendChild(copy); content.appendChild(time); row.appendChild(content);
@@ -2863,6 +2883,12 @@
       // Reserve room for the outer row ring at both scroll boundaries.
       var top = listRect.top + 4;
       var bottom = listRect.bottom - 4;
+      // At either end the compact row fits with its focus ring and the real
+      // scrollport padding visible. Interior movement remains minimal.
+      if (rowRect.bottom - rowRect.top + 24 <= list.clientHeight) {
+        if (row === list.firstElementChild) { list.scrollTop = 0; return; }
+        if (row === list.lastElementChild) { list.scrollTop = Math.max(0, list.scrollHeight - list.clientHeight); return; }
+      }
       if (rowRect.top < top) list.scrollTop -= top - rowRect.top;
       else if (rowRect.bottom > bottom) list.scrollTop += rowRect.bottom - bottom;
     });
@@ -3305,6 +3331,10 @@
     var contextGeneration = feedGeneration, contextOwner = accountEpoch, contextPlayback = activePlayback;
     var device = desktopShell ? { app_version: window.HongguoDesktop.version } : {};
     try { if (window.HongguoTVDiagnostics) device = JSON.parse(window.HongguoTVDiagnostics.readDevice()); } catch (ignored) {}
+    try { if (window.HongguoTVDiagnostics && window.HongguoTVDiagnostics.readMemory) device = Object.assign(device, JSON.parse(window.HongguoTVDiagnostics.readMemory())); } catch (ignoredMemory) {}
+    // Chromium's optional memory value measures JS heap only, not renderer PSS.
+    try { if (window.performance && performance.memory && typeof performance.memory.usedJSHeapSize === 'number') device.webview_js_heap_bytes = performance.memory.usedJSHeapSize; } catch (ignoredJSHeap) {}
+
     var sampleRequested = false, adapter = window.HongguoNativePlaybackAdapter;
     try { if (adapter && adapter.requestDiagnosticSample) sampleRequested = adapter.requestDiagnosticSample(); } catch (ignoredSample) {}
     var playerDiagnostics = readCurrentPlaybackDiagnostics(video);
@@ -3817,7 +3847,7 @@
   }
   function canShowAppUpdate() {
     var current = document.activeElement;
-    return !applicationInBackground && !applicationHidden() && pageMode() !== 'apps' && !isPlaybackPage() && !supportModalOpen && !detailModalOpen && !(typeof actorWorksOpen !== 'undefined' && actorWorksOpen) && !discussionOpen && !confirmOpen && !playerOptionsOpen && !accountBusy && !accountKeypadOpen() && !(current && /INPUT|TEXTAREA/.test(current.tagName));
+    return !applicationInBackground && !applicationHidden() && pageMode() !== 'apps' && !isPlaybackPage() && !supportModalOpen && !coreConnectionModalOpen && !scanModalOpen() && !accountCountryModalOpen && !rankFilterOpen && !detailCastOpen && !(typeof aiSearchModalOpen === "function" && aiSearchModalOpen()) && !detailModalOpen && !(typeof actorWorksOpen !== 'undefined' && actorWorksOpen) && !discussionOpen && !confirmOpen && !playerOptionsOpen && !accountBusy && !accountKeypadOpen() && !(current && /INPUT|TEXTAREA/.test(current.tagName));
   }
   // Old native IME callbacks are irrelevant to the app-owned numeric keypad.
   function openHomeProgram(program) {
@@ -4301,10 +4331,13 @@
       if (interruptedPlayback && pageMode() === 'player') { document.getElementById('hero-video').pause(); setPlayerStatus(uiText('ui.accountChangedRetry', '账号已切换，请重试播放'), true); }
       resetSeasonCatalog();
       reservationOverrides = Object.create(null);
+      if (typeof reservationConfirmation !== "undefined" && reservationConfirmation && (owner !== previousOwner || !owner)) reservationConfirmation.reset();
       reservationCounts = { online: null, upcoming: null }; updateReservationCounts({});
       reservationRankStateGeneration++;
       reservationRankStateRequest = null;
       reservationRankStateKnown = false;
+      reservationRankStates = Object.create(null); reservationRankStateComplete = false;
+      clearSearchReservations();
       resetSeriesPanel();
       if (detailModalOpen && detailTab === 'series') { loadSeriesSeasons(); goFocus(document.getElementById('detail-tab-series')); }
       if (confirmOpen) closeConfirmation();
@@ -4420,8 +4453,14 @@
     if (supportModalOpen && supportReturnFocus && supportReturnFocus.id === 'account-sms-qr' && !smsQR) closeSupportQR();
     var syncError = accountSyncRequestError || sync.error;
     var syncLabel = !logged ? uiText('ui.notLoggedInLocal', '未登录 · 记录保存在本机') : accountSyncRequestPending ? uiText('ui.syncRequesting', '正在请求同步…') : !syncActive && syncError ? uiText('ui.syncIncomplete', '同步暂未完成') : ({ queued: uiText('ui.syncPending', '等待同步'), syncing: uiText('ui.syncing', '正在同步…'), pending: uiText('ui.syncPending', '等待同步'), error: uiText('ui.syncIncomplete', '同步暂未完成'), idle: sync.last_sync ? uiText('ui.synced', '已同步') : uiText('ui.notSynced', '尚未同步') })[sync.state] || uiText('ui.syncPending', '等待同步');
+    var awaiting = Math.max(0, Math.min(Number(sync.pending) || 0, Number(sync.awaiting_confirmation) || 0));
+    if (logged && !syncActive && !syncError && sync.state === 'pending' && awaiting === Number(sync.pending) && awaiting > 0) {
+      syncLabel = uiText('ui.cloudConfirmationPending', '云端待确认');
+    }
     document.getElementById('account-sync-state').textContent = syncLabel;
-    document.getElementById('account-sync-detail').textContent = !syncActive && syncError ? localizedError(syncError, 'ui.syncIncomplete', '同步暂未完成') : (logged ? (sync.pending ? uiText('ui.pendingRecords', '{value} 项记录待同步。', { value: sync.pending }) : uiText('ui.autoSync', '收藏、点赞与观看进度会自动同步。')) + (sync.last_sync ? uiText('ui.lastSync', ' 最近同步：{value}', { value: new Date(sync.last_sync).toLocaleTimeString() }) : '') : uiText('ui.loginSyncCopy', '收藏、点赞、观看历史和播放进度会与红果账号同步。'));
+    var syncDetail = sync.pending ? uiText('ui.pendingRecords', '{value} 项记录待同步。', { value: sync.pending }) : uiText('ui.autoSync', '收藏、点赞与观看进度会自动同步。');
+    if (awaiting > 0) syncDetail += uiText('ui.awaitingCloudConfirmation', ' 其中 {value} 项观看进度已上传，等待云端读回确认。', { value: awaiting });
+    document.getElementById('account-sync-detail').textContent = !syncActive && syncError ? localizedError(syncError, 'ui.syncIncomplete', '同步暂未完成') + (awaiting > 0 ? uiText('ui.awaitingCloudConfirmation', ' 其中 {value} 项观看进度已上传，等待云端读回确认。', { value: awaiting }) : '') : (logged ? syncDetail + (sync.last_sync ? uiText('ui.lastSync', ' 最近同步：{value}', { value: new Date(sync.last_sync).toLocaleTimeString() }) : '') : uiText('ui.loginSyncCopy', '收藏、点赞、观看历史和播放进度会与红果账号同步。'));
     renderAccountQR();
     renderAccountMessages(data, canSubmitAppCode);
     document.querySelector('.side-item[data-page="account"] span:last-child').textContent = uiText('nav.account', '我的');
@@ -4436,6 +4475,7 @@
     var visible = available && accountLoginMethod === 'qr';
     document.getElementById('account-login-methods').classList.toggle('is-hidden', !available);
     document.getElementById('account-qr-panel').classList.toggle('is-hidden', !visible);
+    document.getElementById('account-page').classList.toggle('is-qr-login', visible);
     if (visible) { document.getElementById('account-login-form').classList.add('is-hidden'); document.getElementById('account-mfa').classList.add('is-hidden'); }
     ['phone', 'qr'].forEach(function (method) {
       var node = document.getElementById('account-method-' + method), selected = method === 'qr' ? visible : !visible;
@@ -5357,7 +5397,7 @@
     document.getElementById('confirm-title').textContent = uiText('content.reserveNextTitle', '预约下一季？');
     document.getElementById('confirm-copy').textContent = uiText('content.reserveNextCopy', '本季已播放完，{title}尚未上线。确认后会在当前窗口提示预约结果。', { title: contentText(item.title) });
     var accept = document.getElementById('confirm-accept');
-    setActionButton(accept, uiText('content.reserve', '预约') + label, 'icon-reservation'); accept.classList.add('confirm-reserve'); accept.classList.remove('confirm-danger');
+    setActionButton(accept, reservationPendingFor(item) ? uiText('ui.reservationCheck', '核对预约') : uiText('content.reserve', '预约') + label, reservationPendingFor(item) ? 'icon-retry' : 'icon-reservation'); accept.classList.add('confirm-reserve'); accept.classList.remove('confirm-danger');
     setActionButton(document.getElementById('confirm-cancel'), uiText('content.later', '稍后'), 'icon-close', 'content.later');
     document.getElementById('confirm-modal').classList.remove('is-hidden');
     document.getElementById('confirm-modal').setAttribute('aria-hidden', 'false');
@@ -5371,12 +5411,14 @@
           document.getElementById('confirm-copy').textContent = uiText('content.reserveAccountChanged', '预约未确认成功：账号状态已变化，请重新打开预约提示后重试。');
           return false;
         }
-        if (!result.confirmed) { showNotice(reservationPendingMessage()); return true; }
+        if (!result.confirmed) { showNotice(reservationPendingMessage(result)); return true; }
+        if (result.reserved === false) { if (item.reserved && item.upcoming && reservationCounts.upcoming !== null) reservationCounts.upcoming = Math.max(0, reservationCounts.upcoming - 1); item.reserved = false; updateReservationCounts({}); rememberReservationOverride(item, false); updateSeasonReservation(item.reservation_id, false); updateSeriesRows(); showNotice(uiText('ui.reservationCanceled', '已取消预约')); return true; }
+        var changed = !item.reserved;
         item.reserved = true; rememberReservationOverride(item, true); reservationPager.loaded = false; calendarPager.loaded = false;
         // Keep a known count stable while the upstream subscription list
         // catches up. If no count is known, the next response adds the one
         // still-pending local confirmation instead of showing a false drop.
-        if (reservationCounts.upcoming !== null && item.upcoming) reservationCounts.upcoming += 1;
+        if (changed && reservationCounts.upcoming !== null && item.upcoming) reservationCounts.upcoming += 1;
         updateReservationCounts({});
         updateSeasonReservation(item.reservation_id, true);
         updateSeriesRows();
@@ -6536,6 +6578,7 @@
   function startPlayer(item, returnFocus, startOptions) {
     if (typeof phoneSearch !== 'undefined' && phoneSearch) phoneSearch.stop();
     if (!item || !item.series_id) return;
+    if (item.upcoming) { showNotice(uiText('ui.notOnline', '这部短剧尚未上线')); return; }
     if (typeof closePlaybackCommandMenu === 'function') closePlaybackCommandMenu(false);
     if (typeof closePlaybackMenuHint === 'function') closePlaybackMenuHint();
     var menuHintCandidate = typeof playbackMenuHintAvailable !== 'undefined' && playbackMenuHintAvailable && pageMode() === 'recommend' && (typeof playbackMenuHintPreviewForced !== 'undefined' && playbackMenuHintPreviewForced || !!returnFocus && isAutoCinemaCardLaunch(returnFocus));
@@ -6671,7 +6714,7 @@
     var seen = {};
     searchItems.forEach(function (item) { seen[item.series_id] = true; });
     var list = (items || []).filter(function (item) {
-      if (!item || !item.series_id || seen[item.series_id]) return false;
+      if (!item || !item.series_id || seen[item.series_id] || searchKind === 'keyword' && searchReservationIDs[item.series_id]) return false;
       seen[item.series_id] = true;
       return true;
     });
@@ -7079,6 +7122,7 @@
     var params = Object.assign({ path: path }, searchFilters);
     if (searchPanelPending) params.selectors = '1';
     searchKind = 'browse';
+    clearSearchReservations();
     if (searchDiscovery && pageMode() === 'search') searchDiscovery.show();
     document.getElementById('filter-panel').classList.remove('is-hidden');
     document.getElementById('search-browse').classList.add('is-hidden');
@@ -7130,32 +7174,17 @@
 
   function configureRankFilterLayout() {
     var button = document.getElementById('rank-filter-open');
+    // Desktop keeps its existing optional dialog. On TV use the original
+    // inline controls exclusively: one press applies a filter immediately.
+    button.classList.toggle('is-hidden', !desktopShell);
+    button.tabIndex = desktopShell ? 0 : -1;
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', 'rank-filter-modal');
-    if (desktopShell) return;
-    // TV and its ordinary browser preview share one filter entry. Move the
-    // existing button (and its focus key), rather than stacking a second one
-    // beside the duplicate board title and inline expand control.
-    button.classList.add('is-inline');
-    button.removeAttribute('data-i18n');
-    document.querySelector('#rank-page .rank-list-heading').appendChild(button);
-    updateRankFilterSummary(null);
   }
 
-  function updateRankFilterSummary(sub) {
-    var summary = rankFilterSummary();
+  function updateRankFilterSummary() {
     var filterState = document.getElementById('rank-filter-state');
-    if (filterState) filterState.textContent = summary;
-    var button = document.getElementById('rank-filter-open');
-    if (button && button.classList.contains('is-inline')) {
-      var filterLabel = uiText('rank.filter', '筛选');
-      var panel = rankPanelLabel(sub);
-      // Board/group are already shown by the active tabs; show only the extra
-      // selected condition here, but retain the complete accessible summary.
-      setActionButton(button, filterLabel + (panel ? ' · ' + panel : ''), 'icon-filter');
-      button.setAttribute('aria-label', filterLabel + ': ' + summary);
-      button.title = button.getAttribute('aria-label');
-    }
+    if (filterState) filterState.textContent = rankFilterSummary();
   }
 
   function rankFiltersCanCollapse(sub) {
@@ -7202,7 +7231,9 @@
     var panel = document.getElementById('rank-filter-panel');
     var heading = panel && panel.querySelector('.rank-filter-heading');
     if (!panel) return false;
-    var collapsible = rankFiltersCanCollapse(sub);
+    var hasOptions = !!(sub && sub.panels || []).some(function (group) { return (group.options || []).length; });
+    var collapsible = hasOptions && rankFiltersCanCollapse(sub);
+    panel.classList.toggle('is-hidden', !hasOptions);
     panel.classList.toggle('is-collapsible', collapsible);
     panel.classList.toggle('is-direct', !collapsible);
     if (heading) heading.classList.toggle('is-hidden', !collapsible);
@@ -7252,6 +7283,25 @@
     container.appendChild(empty);
   }
 
+  function revealRankFocus(element, portID) {
+    if (desktopShell || !portID) {
+      try { element.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (ignore) {}
+      return;
+    }
+    var port = document.getElementById(portID);
+    if (!port || !port.clientHeight) return;
+    var bounds = port.getBoundingClientRect();
+    var rect = element.getBoundingClientRect();
+    var scale = bounds.height / (port.offsetHeight || bounds.height) || 1;
+    var top = bounds.top + (port.clientTop + 6) * scale;
+    var bottom = bounds.top + (port.clientTop + port.clientHeight - 6) * scale;
+    var next = port.scrollTop;
+    if (rect.top < top) next -= (top - rect.top) / scale;
+    else if (rect.bottom > bottom) next += (rect.bottom - bottom) / scale;
+    next = Math.max(0, Math.min(port.scrollHeight - port.clientHeight, next));
+    if (next !== port.scrollTop) port.scrollTop = next;
+  }
+
   function renderRankSelectors(data) {
     if (!data || !data.length) return;
     rankOptions = data;
@@ -7266,13 +7316,15 @@
     var children = active.children || [];
     var sub = children.filter(function (x) { return x.id === rankSelection.rank_sub; })[0] || children.filter(function (x) { return x.selected; })[0] || children[0];
     if (sub) rankSelection.rank_sub = sub.id;
-    var collapsibleFilters = desktopShell && updateRankFilterPanel(sub);
+    var collapsibleFilters = updateRankFilterPanel(sub);
     function button(option, cls, selected, target, handler) {
       var node = document.createElement('button'); node.className = cls + (selected ? ' is-active' : '');
       node.dataset.focus = cls + '-' + (option.id || 'all'); node.textContent = rankOptionLabel(option);
       node.setAttribute('aria-pressed', String(selected));
       node.addEventListener('click', handler);
-      node.addEventListener('focus', function () { node.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+      node.addEventListener('focus', function () {
+        revealRankFocus(node, cls === 'rank-subtab' ? 'rank-subnav' : cls === 'rank-panel' ? 'rank-panels' : '');
+      });
       target.appendChild(node); return node;
     }
     data.forEach(function (option) {
@@ -7284,9 +7336,7 @@
       });
     });
     children.forEach(function (option) { button(option, 'rank-subtab', option === sub, subnav, function () { rankSelection.rank_sub = option.id; rankSelection.rank_panel = ''; renderRankSelectors(rankOptions); loadRank(); }); });
-    // Desktop still offers inline immediate filters. On TV all the same
-    // options live in the single dialog, so don't build a hidden focus grid.
-    if (desktopShell) (sub && sub.panels || []).forEach(function (group) {
+    (sub && sub.panels || []).forEach(function (group) {
       var line = document.createElement('div'); line.className = 'rank-panel-row';
       var label = document.createElement('span'); label.textContent = rankOptionLabel({ id: group.type, label: group.label }); line.appendChild(label);
       var options = document.createElement('div'); options.className = 'rank-panel-options'; line.appendChild(options);
@@ -7303,6 +7353,7 @@
   }
 
   function openRankFilter() {
+    if (!desktopShell) return;
     if (!rankOptions.length) { showNotice(uiText('ui.rankFilterWaiting', '筛选条件还在读取，请稍候')); return; }
     rankDraftSelection = Object.assign({}, rankSelection);
     rankFilterOpen = true;
@@ -7748,7 +7799,7 @@
       row.className = 'rank-row';
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      setContentLabel(row, (item.actor_id ? uiText('ui.actorLabel', '演员：') : uiText('ui.playLabel', '播放：')) + item.title, !!item.actor_id);
+      setContentLabel(row, (item.actor_id ? uiText('ui.actorLabel', '演员：') : item.upcoming ? uiText('common.detail', '详情') + '：' : uiText('ui.playLabel', '播放：')) + item.title, !!item.actor_id);
       row.dataset.index = String(index);
       row.dataset.focus = 'rank-item-' + item.series_id;
       row.__rankItem = item;
@@ -7773,30 +7824,23 @@
       heat.className = 'rank-row-heat';
       heat.textContent = item.heat || item.favorite_text || item.like_text || '';
       copy.appendChild(title); copy.appendChild(meta); copy.appendChild(intro); copy.appendChild(heat);
-      var side = document.createElement('span');
-      side.className = 'rank-row-side';
-      var play = document.createElement('button');
-      play.className = 'rank-row-play';
-      setActionButton(play, uiText('common.play', '播放'), 'icon-play', 'common.play');
-      var detail = document.createElement('button');
-      detail.className = 'rank-row-detail';
-      setActionButton(detail, uiText('ui.detailButton', '详情'), 'icon-info', 'ui.detailButton');
-      play.addEventListener('click', function (event) { event.stopPropagation(); startPlayer(item, play); });
-      detail.addEventListener('click', function (event) { event.stopPropagation(); openDetail(item); });
-      if (item.actor_id) {
-        var actor = document.createElement('button');
-        actor.className = 'rank-row-actor'; setActionButton(actor, uiText('ui.viewWorks', '查看作品'), 'icon-user', 'ui.viewWorks'); actor.dataset.focus = 'rank-actor-' + item.actor_id;
-        actor.addEventListener('click', function (event) { event.stopPropagation(); openActorWorks(item); });
-        side.appendChild(actor);
-      } else { side.appendChild(play); side.appendChild(detail); }
-      row.appendChild(rank); row.appendChild(item.actor_id ? image : dramaPoster(image, item)); row.appendChild(copy); row.appendChild(side);
-      row.addEventListener('click', function (event) { if (item.actor_id) openActorWorks(item); else if (!event.target.closest('button')) startPlayer(item, row); });
-      row.addEventListener('focus', function () { try { row.scrollIntoView({ block: 'nearest' }); } catch (ignore) {} });
+      // The row is the only action on ordinary ranking entries. Playback
+      // still exposes the full episode/detail drawer; actor rows open works.
+      row.appendChild(rank); row.appendChild(item.actor_id ? image : dramaPoster(image, item)); row.appendChild(copy);
+      row.addEventListener('click', function () {
+        if (item.actor_id) openActorWorks(item, false, row);
+        else if (item.upcoming) openDetail(item, undefined, row);
+        else startPlayer(item, row);
+      });
+      row.addEventListener('focus', function () { revealRankFocus(row, 'rank-list-scroll'); });
       rankList.appendChild(row);
     });
   }
 
-  function loadRank() { return rankPager.reset(Object.assign({}, rankSelection)); }
+  function loadRank() {
+    if (!desktopShell) document.getElementById('rank-list-scroll').scrollTop = 0;
+    return rankPager.reset(Object.assign({}, rankSelection));
+  }
 
   function renderNew(items, append) {
     if (!append) { newItems = []; newGrid.innerHTML = ''; }
@@ -7855,6 +7899,7 @@
   function rememberReservationOverride(item, reserved) {
     var id = item && item.reservation_id;
     if (!id) return;
+    if (typeof reservationRankStates !== 'undefined') reservationRankStates[id] = !!reserved;
     if (!reserved) { delete reservationOverrides[id]; return; }
     reservationOverrides[id] = {
       item: Object.assign({}, item, { upcoming: true, reserved: true }),
@@ -7864,15 +7909,42 @@
     };
   }
   function writeReservation(item, reserved, signal) {
-    var options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id: item.reservation_id, reserved: reserved }) };
-    if (signal) options.signal = signal;
-    return fetchData('/api/v1/reservation', options).then(function (result) {
-      if (!result.accepted) throw new Error(apiError(result, 200, 'common.operationFailed', '红果未接受预约请求'));
+    if (!reservationConfirmation) reservationConfirmation = window.HongguoReservationConfirmation.create({
+      write: function (id, value, requestSignal) {
+        var options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id: id, reserved: value }) };
+        if (requestSignal) options.signal = requestSignal;
+        return fetchData('/api/v1/reservation', options).then(function (result) {
+          if (!result.accepted) { var error = new Error(uiText('common.operationFailed', '红果未接受预约请求')); error.status = 400; throw error; }
+          return result;
+        });
+      },
+      read: function (params, requestSignal) {
+        return fetchData('/api/v1/lists/reservations?' + new URLSearchParams(params).toString(), requestSignal ? { signal: requestSignal } : {});
+      }
+    });
+    return reservationConfirmation.submit(item.reservation_id, reserved, signal).then(function (result) {
+      refreshReservationButtons(item.reservation_id);
       return result;
     });
   }
-  function reservationPendingMessage() {
-    return uiText('ui.reservationPending', '预约请求已提交，但红果列表尚未确认。请稍后到“我的预约 → 待上线”刷新核对。');
+  function reservationPendingMessage(result) {
+    if (result && result.limit) return uiText('ui.reservationPendingLimit', '待核对预约过多，请先核对已有预约。');
+    return result && result.retryAllowed ? uiText('ui.reservationRetryAllowed', '云端尚未反映本次操作，可以重新提交。') : uiText('ui.reservationPending', '预约请求尚待云端确认。再次选择“核对预约”只查询状态，不会重复提交。');
+  }
+  function reservationPendingFor(item) {
+    return !!(item && typeof reservationConfirmation !== 'undefined' && reservationConfirmation && reservationConfirmation.pending(item.reservation_id));
+  }
+  function setReservationActionButton(button, item) {
+    if (reservationPendingFor(item)) setActionButton(button, uiText('ui.reservationCheck', '核对预约'), 'icon-retry');
+    else setActionButton(button, item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), item.reserved ? 'icon-close' : 'icon-reservation');
+  }
+  function refreshReservationButtons(id) {
+    document.querySelectorAll('.publication-row').forEach(function (row) {
+      if (row.__item && row.__item.reservation_id === id) {
+        var button = row.querySelector('.publication-action');
+        if (button && !button.disabled) setReservationActionButton(button, row.__item);
+      }
+    });
   }
   function applyReservationOverride(item) {
     var id = item && item.reservation_id;
@@ -7955,11 +8027,13 @@
     writeReservation(item, reserve)
       .then(function (result) {
         if (epoch !== accountEpoch) return;
-        if (!result.confirmed) { showNotice(reservationPendingMessage()); return; }
+        if (!result.confirmed) { showNotice(reservationPendingMessage(result)); return; }
+        reserve = typeof result.reserved === "boolean" ? result.reserved : reserve;
+        var changed = item.reserved !== reserve;
         item.reserved = reserve;
         rememberReservationOverride(item, reserve);
-        if (reservationCounts.upcoming !== null && item.upcoming) { reservationCounts.upcoming = Math.max(0, reservationCounts.upcoming + (reserve ? 1 : -1)); updateReservationCounts({}); }
-        document.querySelectorAll('.publication-row').forEach(function (row) { if (row.__item && row.__item.reservation_id === item.reservation_id) { row.__item.reserved = reserve; var b = row.querySelector('.publication-action'); if (b) setActionButton(b, reserve ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), reserve ? 'icon-close' : 'icon-reservation'); } });
+        if (changed && reservationCounts.upcoming !== null && item.upcoming) { reservationCounts.upcoming = Math.max(0, reservationCounts.upcoming + (reserve ? 1 : -1)); updateReservationCounts({}); }
+        document.querySelectorAll('.publication-row').forEach(function (row) { if (row.__item && row.__item.reservation_id === item.reservation_id) { row.__item.reserved = reserve; var b = row.querySelector('.publication-action'); if (b) setReservationActionButton(b, row.__item); } });
         if (!reserve && originPage === 'follows' && pageMode() === 'follows' && followView === 'reservations' && reservationMode === 'upcoming' && document.contains(button)) {
           var row = button.closest('.publication-row'); var next = row.nextElementSibling || row.previousElementSibling;
           var focused = hadFocus && (document.activeElement === button || document.activeElement === document.body);
@@ -7972,7 +8046,7 @@
       }).catch(function (error) { if (epoch === accountEpoch) showNotice(localizedError(error, 'common.operationFailed', '操作未完成，请重试。')); })
       .then(function () {
         if (epoch !== accountEpoch) return;
-        button.disabled = false; setActionButton(button, item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), item.reserved ? 'icon-close' : 'icon-reservation');
+        button.disabled = false; setReservationActionButton(button, item);
         if (hadFocus && pageMode() === originPage && document.contains(button) && document.activeElement === document.body) goFocus(button);
       });
   }
@@ -8020,38 +8094,105 @@
       var scheduleTime = scheduled && !isNaN(scheduled.getTime()) ? scheduled.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
       schedule.textContent = item.upcoming ? uiText('ui.upcoming', '待上线') + ' · ' + (scheduleTime ? uiText('ui.publishExpected', '预计 {time} 上线', { time: scheduleTime }) : item.publish_text || uiText('ui.publishPending', '上线时间待定')) : uiText('common.online', '已上线') + (scheduleTime ? ' · ' + scheduleTime : '');
       copy.appendChild(title); copy.appendChild(meta); copy.appendChild(summary); copy.appendChild(schedule); row.appendChild(copy);
-      if (!item.upcoming || item.reservation_id) {
+      if (item.upcoming && item.reservation_id) {
         var action = document.createElement('button'); action.className = 'publication-action';
-        action.dataset.focus = row.dataset.focus + (item.upcoming ? '-reserve' : '-play');
-        setActionButton(action, item.upcoming ? item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约') : uiText('common.play', '播放'), item.upcoming ? item.reserved ? 'icon-close' : 'icon-reservation' : 'icon-play');
-        action.addEventListener('click', function (event) { event.stopPropagation(); if (item.upcoming) changeReservation(item, action); else startPlayer(item, row); }); row.appendChild(action);
+        action.dataset.focus = row.dataset.focus + '-reserve';
+        setReservationActionButton(action, item);
+        action.addEventListener('click', function (event) { event.stopPropagation(); changeReservation(item, action); }); row.appendChild(action);
+      } else if (!item.upcoming) {
+        // The entire released title is the sole playback action.
+        row.classList.add('publication-row-playable');
+        row.setAttribute('role', 'button');
+        setContentLabel(row, uiText('ui.playLabel', '播放：') + (item.title || uiText('ui.unnamedDrama', '未命名短剧')));
       }
       row.addEventListener('click', function (event) { if (event.target.closest('button')) return; if (item.upcoming) { var action = row.querySelector('button'); if (action) goFocus(action); else showNotice(uiText('ui.notOnline', '这部短剧尚未上线')); } else startPlayer(item, row); });
       row.addEventListener('focus', function () { row.scrollIntoView({ block: 'nearest' }); });
       container.appendChild(row);
     });
   }
+  function applyRankReservationState(item) {
+    var id = item && item.reservation_id;
+    if (id && Object.prototype.hasOwnProperty.call(reservationRankStates, id)) item.reserved = reservationRankStates[id];
+    else if (id && reservationRankStateComplete) item.reserved = false;
+    return applyReservationOverride(item);
+  }
   function syncReservationRankStates() {
     if (!accountData || !accountData.logged_in || reservationRankStateRequest || reservationRankStateKnown) return;
-    var generation = ++reservationRankStateGeneration;
-    reservationRankStateRequest = fetchData('/api/v1/lists/reservations?mode=upcoming')
-      .then(function (data) {
+    var generation = ++reservationRankStateGeneration, states = Object.create(null), seen = Object.create(null), complete = false;
+    function read(params, count) {
+      return fetchData('/api/v1/lists/reservations?' + new URLSearchParams(params).toString()).then(function (data) {
         if (generation !== reservationRankStateGeneration) return;
-        var states = Object.create(null);
-        (data.items || []).forEach(function (item) {
-          if (item && item.reservation_id) states[String(item.reservation_id)] = true;
-        });
-        document.querySelectorAll('.new-reservation-row').forEach(function (row) {
-          var item = row.__item;
-          if (!item || !item.reservation_id) return;
-          item.reserved = !!states[String(item.reservation_id)] || !!(reservationOverrides[item.reservation_id] && reservationOverrides[item.reservation_id].reserved);
-          var button = row.querySelector('.publication-action');
-          if (button) setActionButton(button, item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), item.reserved ? 'icon-close' : 'icon-reservation');
-        });
-        reservationRankStateKnown = true;
-      })
+        (data.items || []).forEach(function (item) { if (item && item.reservation_id) states[String(item.reservation_id)] = true; });
+        if (!data.has_more) { complete = typeof data.offline_total_count === 'number' && data.offline_total_count <= Object.keys(states).length; return; }
+        var cursor = Number(data.next_offset) || 0;
+        if (count >= 4 || cursor <= Number(params.offset || 0) || seen[cursor]) return;
+        seen[cursor] = true;
+        return read({ mode:'upcoming', offset:cursor, session_id:data.session_id || params.session_id || '' }, count + 1);
+      });
+    }
+    reservationRankStateRequest = read({mode:'upcoming'}, 1)
       .catch(function () {})
-      .then(function () { if (generation === reservationRankStateGeneration) reservationRankStateRequest = null; });
+      .then(function () {
+        if (generation !== reservationRankStateGeneration) return;
+        // Confirmed local writes made during the read take precedence.
+        Object.keys(reservationRankStates).forEach(function (id) { states[id] = reservationRankStates[id]; });
+        reservationRankStates = states; reservationRankStateComplete = complete;
+        document.querySelectorAll('.new-reservation-row, .search-reservation-row').forEach(function (row) {
+          if (row.__item) applyRankReservationState(row.__item);
+          var button = row.querySelector('.publication-action');
+          if (button && !button.disabled) setReservationActionButton(button, row.__item);
+        });
+        reservationRankStateKnown = complete || Object.keys(states).length > 0;
+        reservationRankStateRequest = null;
+      });
+  }
+  function createReservationRankRow(item, prefix, position, showRank) {
+      // This list contains only future titles, even if the upstream metadata
+      // includes a trailer. Neither the row nor its action ever launches player.
+      item = applyRankReservationState(Object.assign({}, item, { upcoming: true }));
+      var row = document.createElement('div');
+      row.className = 'publication-row ' + (showRank ? 'new-reservation-row' : 'search-reservation-row');
+      row.tabIndex = 0;
+      row.dataset.reservationId = item.reservation_id || '';
+      row.dataset.focus = prefix + item.series_id;
+      row.__item = item;
+      row.setAttribute('role', 'button');
+      setContentLabel(row, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
+      if (showRank) {
+        var rank = document.createElement('span');
+        rank.className = 'reservation-rank-position';
+        rank.textContent = String(position);
+        row.appendChild(rank);
+      }
+      var image = document.createElement('img');
+      image.loading = 'lazy'; setCover(image, item); row.appendChild(image);
+      var copy = document.createElement('div'); copy.className = 'publication-copy';
+      var title = document.createElement('strong'); setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
+      var meta = document.createElement('span'); meta.textContent = (item.tags || []).slice(0, 3).join(' · ') || uiText('ui.newDrama', '新剧');
+      var schedule = document.createElement('span'); schedule.className = 'publication-date';
+      schedule.textContent = item.publish_text || uiText('ui.upcoming', '待上线');
+      if (item.reservation_text) schedule.textContent += ' · ' + item.reservation_text;
+      copy.appendChild(title); copy.appendChild(meta);
+      if (showRank && item.intro) { var summary = document.createElement('p'); setContentText(summary, item.intro); copy.appendChild(summary); }
+      copy.appendChild(schedule); row.appendChild(copy);
+      if (item.reservation_id && /^\d{1,20}$/.test(String(item.reservation_id)) && String(item.reservation_id) !== '0') {
+        var action = document.createElement('button'); action.className = 'publication-action';
+        action.dataset.focus = row.dataset.focus + '-reserve';
+        setReservationActionButton(action, item);
+        action.addEventListener('click', function (event) { event.stopPropagation(); changeReservation(item, action); });
+        row.appendChild(action);
+      } else {
+        var unavailable = document.createElement('span'); unavailable.className = 'publication-unavailable';
+        unavailable.textContent = uiText('ui.upcoming', '待上线'); row.appendChild(unavailable);
+      }
+      row.addEventListener('click', function (event) {
+        if (event.target.closest('button')) return;
+        var action = row.querySelector('button');
+        if (action) changeReservation(item, action);
+        else showNotice(uiText('ui.reservationUnavailable', '这部新剧暂未开放预约'));
+      });
+      row.addEventListener('focus', function () { row.scrollIntoView({ block: 'nearest' }); });
+      return row;
   }
   function renderReservationRank(items, append) {
     if (!append) newReservationList.innerHTML = '';
@@ -8059,53 +8200,56 @@
       renderMessage(newReservationList, 'calendar-empty', uiText('ui.reservationRankEmpty', '暂时没有可预约的新剧，请稍后刷新。'));
       return;
     }
+    var baseRank = append ? Math.max(0, reservationRankPager.items.length - items.length) : 0;
     items.forEach(function (item, index) {
-      item = applyReservationOverride(item);
-      var row = document.createElement('div');
-      row.className = 'publication-row new-reservation-row';
-      row.tabIndex = 0;
-      row.dataset.reservationId = item.reservation_id || '';
-      row.dataset.focus = 'new-reservation-' + item.series_id;
-      row.__item = item;
-      var rank = document.createElement('span');
-      rank.className = 'reservation-rank-position';
-      rank.textContent = String(item.rank || reservationRankPager.items.indexOf(item) + index + 1);
-      row.appendChild(rank);
-      var image = document.createElement('img');
-      image.loading = 'lazy';
-      setCover(image, item);
-      row.appendChild(image);
-      var copy = document.createElement('div');
-      copy.className = 'publication-copy';
-      var title = document.createElement('strong');
-      setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
-      var meta = document.createElement('span');
-      meta.textContent = (item.tags || []).slice(0, 3).join(' · ') || uiText('ui.newDrama', '新剧');
-      var summary = document.createElement('p');
-      setContentText(summary, item.intro || '');
-      var schedule = document.createElement('span');
-      schedule.className = 'publication-date';
-      schedule.textContent = item.publish_text || uiText('ui.upcoming', '待上线');
-      if (item.reservation_text) schedule.textContent += ' · ' + item.reservation_text;
-      copy.appendChild(title); copy.appendChild(meta); copy.appendChild(summary); copy.appendChild(schedule); row.appendChild(copy);
-      if (item.reservation_id) {
-        var action = document.createElement('button');
-        action.className = 'publication-action';
-        action.dataset.focus = row.dataset.focus + '-reserve';
-        setActionButton(action, item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), item.reserved ? 'icon-close' : 'icon-reservation');
-        action.addEventListener('click', function (event) { event.stopPropagation(); changeReservation(item, action); });
-        row.appendChild(action);
-      }
-      row.addEventListener('click', function (event) {
-        if (event.target.closest('button')) return;
-        if (item.reservation_id) goFocus(row.querySelector('.publication-action'));
-        else showNotice(uiText('ui.reservationUnavailable', '这部新剧暂未开放预约'));
-      });
-      row.addEventListener('focus', function () { row.scrollIntoView({ block: 'nearest' }); });
-      newReservationList.appendChild(row);
+      newReservationList.appendChild(createReservationRankRow(item, 'new-reservation-', Number(item.rank) > 0 ? item.rank : baseRank + index + 1, true));
     });
     syncReservationRankStates();
   }
+
+  function clearSearchReservations() {
+    searchReservationGeneration++; searchReservationIDs = Object.create(null);
+    searchReservationSection.classList.add('is-hidden');
+    searchReservationList.innerHTML = '';
+    searchReservationRetry.classList.add('is-hidden');
+    searchReservationStatus.textContent = '';
+    document.getElementById('search-reservation-count').textContent = '';
+  }
+  function loadSearchReservations(query) {
+    clearSearchReservations();
+    var generation = searchReservationGeneration, epoch = accountEpoch;
+    searchReservationSection.classList.remove('is-hidden');
+    searchReservationStatus.textContent = uiText('search.reservationLoading', '正在查找可预约新剧…');
+    return reservationSearch.load().then(function (data) {
+      if (generation !== searchReservationGeneration || epoch !== accountEpoch || searchKind !== 'keyword' || activeSearchQuery !== query) return;
+      var items = window.HongguoReservationSearch.match(data.items, query, contentText);
+      var count = items.length;
+      if (!count && !data.partial) { searchReservationSection.classList.add('is-hidden'); return; }
+      searchReservationStatus.textContent = data.partial ? uiText('search.reservationPartial', '预约榜未完整读取，可重试') : count > 10 ? uiText('search.reservationLimited', '仅显示前10项，请缩小搜索范围') : '';
+      searchReservationRetry.classList.toggle('is-hidden', !data.partial);
+      document.getElementById('search-reservation-count').textContent = uiText('search.reservationMatches', '预约榜匹配 {count} 项', { count: count });
+      items.slice(0, 10).forEach(function (item) {
+        searchReservationIDs[item.series_id] = true;
+        searchReservationList.appendChild(createReservationRankRow(item, 'search-reservation-', 0, false));
+      });
+      // Exact-ID matches may occur if upstream search returns a trailer.
+      // Keep a single row, route it to reservation, and retain focus by ID.
+      if (count) {
+        searchResults.querySelectorAll('.search-result-card').forEach(function (card) {
+          if (!searchReservationIDs[card.dataset.seriesId]) return;
+          var wasFocused = document.activeElement === card;
+          card.remove();
+          if (wasFocused && pageMode() === 'search') goFocus(searchReservationList.querySelector('[data-focus="search-reservation-' + card.dataset.seriesId + '"]'));
+        });
+        searchItems = searchItems.filter(function (item) { return !searchReservationIDs[item.series_id]; });
+        document.getElementById('search-result-count').textContent = searchItems.length ? uiText('ui.loadedCount','已加载 {count} 部',{count:searchItems.length}) : '';
+      }
+      syncReservationRankStates();
+      // Do not steal focus from ordinary results when the async chart arrives.
+      if (pageMode() === 'search' && zoneOf(document.activeElement) === 'searchResults') { try { document.activeElement.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (ignore) {} }
+    });
+  }
+
   function genderParam() { return ({ male: '1', female: '0' })[newGender] || '2'; }
   function loadCalendar() { return calendarPager.reset({ date: calendarDate }); }
   function loadNew() { return newPager.reset({ gender: genderParam() }); }
@@ -8163,6 +8307,13 @@
     goFocus(firstVisible('.library-tab[data-library-view="' + kind + '"]'));
   }
 
+  // Choose only at a fresh sidebar entry, using the same account-scoped
+  // unread count as the badge. A later network response updates the badge
+  // without interrupting the user's tab or focus.
+  function followEntryView(restoring) {
+    if (restoring) return followView;
+    return notificationAccountKey() && followNotificationUnread > 0 ? 'notifications' : 'reservations';
+  }
   function firstFollowViewFocus() {
     if (followView === 'notifications') return firstNotificationFocus();
     if (followView === 'reservations') return firstVisible('.reservation-tab.is-active');
@@ -8216,6 +8367,7 @@
     document.getElementById('filter-panel').classList.add('is-hidden'); document.getElementById('search-browse').classList.remove('is-hidden');
     document.getElementById('search-result-title').textContent = uiText('ui.loadedSearchPrefix', '搜索：{query}', { query: query });
     var result = searchPager.reset({ q: query });
+    loadSearchReservations(query);
     searchPager.historyEpoch = searchHistoryEpoch;
     var generation = searchPager.generation;
     result.then(function () {
@@ -8560,6 +8712,7 @@
       var status = uiText('ui.unavailable', '暂不可播放');
       if (item.upcoming) status = item.reservation_id ? item.reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约') : uiText('ui.upcoming', '待上线');
       else if (item.playable) status = playing ? uiText('common.playing', '播放中') : entry && entry.last_played_at ? uiText('ui.continuePlaying', '继续播放') : uiText('common.play', '播放');
+      if (item.upcoming && reservationPendingFor(item)) status = uiText('ui.reservationCheck', '核对预约');
       if (seasonSwitchID === item.series_id) status = uiText('ui.switching', '正在切换…');
       if (seriesReservationID === item.reservation_id && seriesReservationRequest) status = uiText('ui.submittingReservation', '正在提交…');
       row.querySelector('.series-status').textContent = status;
@@ -8662,14 +8815,16 @@
     updateSeriesRows(); seriesMessage('');
     writeReservation(item, reserved, request.signal).then(function (result) {
       if (epoch !== accountEpoch || generation !== seriesGeneration || !detailModalOpen) return;
-      if (!result.confirmed) { seriesMessage(reservationPendingMessage()); return; }
+      if (!result.confirmed) { seriesMessage(reservationPendingMessage(result)); return; }
+      reserved = typeof result.reserved === "boolean" ? result.reserved : reserved;
+      var changed = item.reserved !== reserved;
       item.reserved = reserved; rememberReservationOverride(item, reserved); updateSeasonReservation(item.reservation_id, reserved);
       reservationPager.loaded = false; calendarPager.loaded = false;
-      if (reservationCounts.upcoming !== null) { reservationCounts.upcoming = Math.max(0, reservationCounts.upcoming + (reserved ? 1 : -1)); updateReservationCounts({}); }
+      if (changed && reservationCounts.upcoming !== null) { reservationCounts.upcoming = Math.max(0, reservationCounts.upcoming + (reserved ? 1 : -1)); updateReservationCounts({}); }
       document.querySelectorAll('.publication-row').forEach(function (row) {
         if (row.__item && row.__item.reservation_id === item.reservation_id) {
           row.__item.reserved = reserved;
-          var button = row.querySelector('.publication-action'); if (button) setActionButton(button, reserved ? uiText('ui.cancelReservation', '取消预约') : uiText('ui.reserve', '预约'), reserved ? 'icon-close' : 'icon-reservation');
+          var button = row.querySelector('.publication-action'); if (button) setReservationActionButton(button, row.__item);
         }
       });
       seriesMessage(reserved ? uiText('ui.reservationSuccess', '预约成功。') : uiText('ui.reservationCanceledPeriod', '已取消预约。'));
@@ -9067,7 +9222,7 @@
     } else if (item.dataset.page === 'follows') {
       mainSurface.classList.add('has-workspace');
       followPage.classList.remove('is-hidden');
-      switchFollowView(followView, false, restoring);
+      switchFollowView(followEntryView(restoring), false, restoring);
       notificationCheck(false);
     } else if (['history', 'favorites', 'likes'].indexOf(item.dataset.page) >= 0) {
       mainSurface.classList.add('has-workspace');
@@ -9083,7 +9238,8 @@
     } else if (item.dataset.page === 'settings') {
       mainSurface.classList.add('has-workspace');
       settingsPage.classList.remove('is-hidden');
-      appUpdates.refresh();
+      // The existing status poll refreshes the update UI after page navigation
+      // has settled; a synchronous popup here could lose its default focus.
       if (playbackRepair) playbackRepair.refresh().catch(function () {});
       if (announcements) announcements.refresh();
     } else if (item.dataset.page === 'support') {
@@ -9282,6 +9438,13 @@
   });
   document.querySelectorAll('.follow-tab').forEach(function (item) {
     item.addEventListener('click', function () { switchFollowView(item.dataset.followView); });
+  });
+  searchReservationRetry.addEventListener('click', function () {
+    goFocus(firstSearchAction());
+    var returnTarget = document.activeElement;
+    loadSearchReservations(activeSearchQuery).then(function () {
+      if (pageMode() === 'search' && document.activeElement === returnTarget) goFocus(firstSearchResult() || firstSearchAction());
+    });
   });
   if (searchInput) {
     searchInput.addEventListener('input', function () {
@@ -10215,7 +10378,7 @@
       window.setTimeout(function () { window.location.reload(); }, 0);
     });
   });
-  var desktopUpdateNotifiedCode = 0;
+  var desktopUpdateNotifiedCode = 0, webosUpdateNotifiedVersion = "";
   var recommendedApps = window.HongguoRecommendedAppsUI.create({
     android: androidShell && !desktopShell && !webosShell,
     bridge: window.HongguoRecommendedApps,
@@ -10319,14 +10482,50 @@
   window.addEventListener('pagehide', playbackRepair.destroy);
   playbackRepair.refresh().catch(function () {});
 
+  function showAppUpdateDialog(data) {
+    if (!canShowAppUpdate()) return false;
+    var version = String(data.latest_version || '');
+    if (!version) return false;
+    ++confirmationGeneration;
+    confirmOpen = true;
+    confirmReturnFocus = document.activeElement;
+    confirmAfterClose = null;
+    document.getElementById('confirm-title').textContent = uiText('ui.updateFound', '发现新版本 {version}', { version: version });
+    // Bound the preview; the full release notes remain in System & Diagnostics.
+    var notes = String(data.release_notes || '').replace(/\s+/g, ' ').trim();
+    var preview = notes.length > 144 ? notes.slice(0, 144) + '…' : notes;
+    document.getElementById('confirm-copy').textContent = preview || uiText('ui.updateDetailsHint', '可在设置中查看完整更新说明。');
+    var accept = document.getElementById('confirm-accept');
+    accept.classList.remove('confirm-danger'); accept.classList.add('confirm-reserve');
+    setActionButton(accept, uiText('ui.updateDetails', '查看更新'), 'icon-info', 'ui.updateDetails');
+    setActionButton(document.getElementById('confirm-cancel'), uiText('content.later', '稍后'), 'icon-close', 'content.later');
+    confirmOperation = function () {
+      confirmAfterClose = function () {
+        var settings = document.querySelector('.side-item[data-page="settings"]');
+        if (pageMode() !== 'settings') activatePage(settings);
+        if (settingsNavigation) settingsNavigation.select('system');
+        goFocus(document.getElementById('app-check-update'));
+      };
+      return Promise.resolve(true);
+    };
+    document.getElementById('confirm-modal').classList.remove('is-hidden');
+    document.getElementById('confirm-modal').setAttribute('aria-hidden', 'false');
+    goFocus(document.getElementById('confirm-cancel'));
+    return true;
+  }
+
   var appUpdates = window.HongguoAppUpdates.create({
     bridge: window.HongguoTVUpdates,
     canPrompt: canShowAppUpdate,
+    foreground: function () { return !applicationInBackground && !applicationHidden(); },
     render: function (data) {
+      var updateAvailable = !!(data.supported && data.update_available);
+      document.getElementById("update-sidebar-badge").classList.toggle("is-hidden", !updateAvailable);
+      document.getElementById("update-system-badge").classList.toggle("is-hidden", !updateAvailable);
       var current = document.getElementById('app-current-version');
       if (data.current_version) current.textContent = data.current_version + (data.edition ? ' · ' + data.edition : '');
       else if (data.state === 'browser') current.textContent = uiText('ui.browserPreview', '网页预览');
-      document.getElementById('app-update-state').textContent = data.message || uiText('ui.updateDefault', '启动后每天自动检查一次，播放时不打扰。');
+      document.getElementById('app-update-state').textContent = data.message || uiText('ui.updateDefault', '启动后每小时自动检查一次，播放时不打扰。');
       var check = document.getElementById('app-check-update');
       // Keep the active TV focus node alive while native checking/download runs.
       check.disabled = !data.supported;
@@ -10341,8 +10540,8 @@
         webosNotes.setAttribute('aria-label', uiText('ui.webosUpdateDetails', '更新说明与手动安装方法'));
         var webosNotesText = data.latest_version ? uiText('ui.releaseVersion', '版本 {version}', { version: data.latest_version }) + '\n\n' + uiText('ui.webosInstallGuide', '请在电脑上打开以下发布页面，下载 IPK 后使用 webOS Dev Manager 手动安装：') + '\n' + data.release_url + '\n\n' + data.release_notes : '';
         if (webosNotes.textContent !== webosNotesText) webosNotes.textContent = webosNotesText;
-        if (data.state === 'available' && data.prompt_allowed && !data.notified && canShowAppUpdate()) {
-          showNotice(uiText('ui.webosUpdateNotice', '发现 webOS 新版本 {version}，可在设置中查看安装说明。', { version: data.latest_version }));
+        if (data.state === 'available' && !data.notified && data.latest_version !== webosUpdateNotifiedVersion && showAppUpdateDialog(data)) {
+          webosUpdateNotifiedVersion = data.latest_version;
           window.HongguoTVUpdates.markNotified(data.latest_version);
         }
       }
@@ -10359,9 +10558,9 @@
         var notes = document.getElementById('desktop-update-notes');
         notes.classList.toggle('is-hidden', !data.release_notes);
         notes.textContent = data.release_notes ? uiText('ui.releaseVersion', '版本 {version}', { version: data.latest_version }) + '\n' + data.release_notes : '';
-        if (data.state === 'available' && data.latest_code > desktopUpdateNotifiedCode && data.prompt_allowed && canShowAppUpdate()) {
+        if (data.state === 'available' && !data.notified && data.latest_code > desktopUpdateNotifiedCode && showAppUpdateDialog(data)) {
           desktopUpdateNotifiedCode = data.latest_code;
-          showNotice(uiText('ui.newVersionNotice', '发现新版本 {version}，可在设置中下载更新。', { version: data.latest_version }));
+          window.HongguoTVUpdates.markNotified(data.latest_code);
         }
       }
     }
@@ -10741,6 +10940,7 @@
     start: function (item, target) { startPlayer(item, target); },
     cancelNormalSearch: function () {
       searchPager.cancel();
+      clearSearchReservations();
       searchItems = [];
       searchPager.items = [];
       searchPager.buffer = [];

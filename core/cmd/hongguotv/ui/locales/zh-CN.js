@@ -287,7 +287,7 @@
   "settings.danmakuRegionCurrentHalf": "当前：顶部 1/2",
   "settings.danmakuRegionCurrentQuarter": "当前：顶部 1/4",
     "ui.webosUpdateDetails": "更新说明与手动安装方法",
-    "ui.webosUpdateIdle": "每天检查一次新版本；请使用 webOS Dev Manager 手动安装。",
+    "ui.webosUpdateIdle": "每小时检查一次新版本；请使用 webOS Dev Manager 手动安装。",
     "ui.webosUpdateFailed": "检查更新失败，请重试；正常使用不受影响。",
     "ui.webosUpdateCurrent": "当前已是最新版本。webOS 更新需手动安装。",
     "ui.webosUpdateAvailable": "发现新版本 {version}，请使用 webOS Dev Manager 手动安装。",
@@ -351,6 +351,11 @@
     'search.browseByCategory': '按分类找剧',
     'search.recent': '最近搜索',
     'search.filter': '筛选：',
+    "search.reservable": "可预约新剧",
+    "search.reservationLoading": "正在查找可预约新剧…",
+    "search.reservationPartial": "预约榜未完整读取，可重试",
+    "search.reservationLimited": "仅显示前10项，请缩小搜索范围",
+    "search.reservationMatches": "预约榜匹配 {count} 项",
     'search.allDrama': '全部短剧',
     'search.expandFilter': '展开筛选',
     'search.collapseFilter': '收起筛选',
@@ -834,10 +839,10 @@
     'content.reading': '正在读取…',
     'content.browserUpdateOnly': '请在 Android 正式版中检查更新',
     'content.updateUnavailable': '更新功能暂时不可用',
-    'content.updateDaily': '每天自动检查一次；下载 ZIP 后请自行解压替换。',
+    'content.updateDaily': '每小时自动检查一次；下载 ZIP 后请自行解压替换。',
     'content.updateOperationFailed': '更新操作未能完成，请重试。',
     'content.playbackSettingsHelp': '自动解码优先尝试硬件加速；画面异常时可选软件解码。设置在下次播放或切集时生效。',
-    'content.updateStateDefault': '启动后每天自动检查一次，播放时不打扰。',
+    'content.updateStateDefault': '启动后每小时自动检查一次，播放时不打扰。',
     'content.notAvailable': '暂不可用',
     'content.invalid': '无效',
     'diagnostic.mediaReady0': '无媒体数据',
@@ -874,6 +879,14 @@
     'diagnostic.sourceNotSet': '尚未设置视频源，正在准备或尚未开始播放',
     'diagnostic.appVersion': '应用版本',
     'diagnostic.builtInCore': '内置核心',
+    "diagnostic.appMemoryPss": "应用主进程 PSS",
+    "diagnostic.webviewJSHeap": "WebView JS 堆（非进程总内存）",
+    "diagnostic.coreMemory": "Go 堆分配 / 使用中",
+    "diagnostic.coreGoroutines": "协程 {value}",
+    "diagnostic.diskMediaCache": "磁盘视频缓存",
+    "diagnostic.rangeMemoryCache": "分段索引内存估计",
+    "diagnostic.cacheEntries": "{value} 项",
+    "diagnostic.cacheActivity": "读取 {readers} · 准备 {preparing}",
     'diagnostic.readFailed': '诊断读取失败',
     'diagnostic.deviceModel': '设备型号',
     'diagnostic.browserPreview': '浏览器预览',
@@ -1040,7 +1053,7 @@
     'ui.phoneLabel': '手机号',
     'ui.codeLabel': '短信验证码',
     'ui.desktopInputHelp': '直接输入或粘贴手机号和验证码；按 Tab 切换，按 Enter 提交。',
-    'ui.updateDaily': '每天自动检查一次；下载 ZIP 后请自行解压替换。',
+    'ui.updateDaily': '每小时自动检查一次；下载 ZIP 后请自行解压替换。',
     'ui.linuxManualUpdate': 'Linux 实验版请下载新版 AppImage 后手动替换。',
     'ui.updateUnavailable': '更新状态暂时不可用，请稍后重试。',
     'ui.updateFailed': '更新操作未能完成，请重试。',
@@ -1233,6 +1246,8 @@
     'ui.syncIncomplete': '同步暂未完成',
     'ui.synced': '已同步',
     'ui.notSynced': '尚未同步',
+    "ui.cloudConfirmationPending": "云端待确认",
+    "ui.awaitingCloudConfirmation": " 其中 {value} 项观看进度已上传，等待云端读回确认。",
     'ui.pendingRecords': '{value} 项记录待同步。',
     'ui.autoSync': '收藏、点赞与观看进度会自动同步。',
     'ui.lastSync': ' 最近同步：{value}',
@@ -1380,7 +1395,10 @@
     'connection.retryingDetail': '正在重新检查 webOS 系统服务和本机数据服务…',
     'connection.bridgeUnavailable': '未找到 webOS 系统服务接口',
     'ui.browserPreview': '网页预览',
-    'ui.updateDefault': '启动后每天自动检查一次，播放时不打扰。',
+    "ui.updateFound": "发现新版本 {version}",
+    "ui.updateDetailsHint": "可在设置中查看完整更新说明。",
+    "ui.updateDetails": "查看更新",
+    'ui.updateDefault': '启动后每小时自动检查一次，播放时不打扰。',
     'ui.checking': '检查中…',
     'ui.viewUpdate': '查看更新 {version}',
     'ui.installUpdate': '安装更新',
@@ -1431,7 +1449,14 @@
     ,'ui.seasonNotReservable': '这季尚未开放预约。'
     ,'ui.loginBeforeReserve': '请先关闭面板，在左侧“我的”登录账号后再预约。'
     ,'ui.reservationSuccess': '预约成功。'
-    ,'ui.reservationPending': '预约请求已提交，红果预约列表尚未确认。请稍后到“我的预约 → 待上线”刷新核对。'
+    ,"ui.reservationPending": "预约请求尚待云端确认。再次选择“核对预约”只查询状态，不会重复提交。"
+    ,"ui.reservationCheck": "核对预约"
+    ,"ui.reservationPendingLimit": "待核对预约过多，请先核对已有预约。"
+    ,"ui.reservationRetryAllowed": "云端尚未反映本次操作，可以重新提交。"
+    ,"ui.reservationRankTimeout": "预约榜请求超时，请重试"
+    ,"ui.reservationRankHTTP": "预约榜上游 HTTP {status}"
+    ,"ui.reservationRankFormat": "预约榜上游数据格式异常"
+    ,"ui.reservationRankNetwork": "无法连接红果官网预约榜，请检查网络"
     ,'ui.reservationCanceledPeriod': '已取消预约。'
     ,'ui.reservationFailed': '预约未确认成功：{error}'
     ,'ui.seasonUnavailable': '这季暂时不可播放。'

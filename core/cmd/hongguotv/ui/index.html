@@ -97,7 +97,7 @@
       </div>
       <div class="sidebar-bottom">
         <button class="side-item side-item-secondary" data-page="account" data-focus="sidebar-account" aria-label="我的" data-i18n-aria-label="nav.account"><svg class="side-icon"><use href="#icon-user" xlink:href="#icon-user"></use></svg><span data-i18n="nav.account">我的</span></button>
-        <button class="side-item side-item-secondary" data-page="settings" data-focus="sidebar-settings" aria-label="设置" data-i18n-aria-label="nav.settings"><svg class="side-icon"><use href="#icon-settings" xlink:href="#icon-settings"></use></svg><span data-i18n="nav.settings">设置</span><span class="side-notification-dot is-hidden" id="announcement-sidebar-badge" aria-hidden="true"></span></button>
+        <button class="side-item side-item-secondary" data-page="settings" data-focus="sidebar-settings" aria-label="设置" data-i18n-aria-label="nav.settings"><svg class="side-icon"><use href="#icon-settings" xlink:href="#icon-settings"></use></svg><span data-i18n="nav.settings">设置</span><span class="side-notification-dot is-hidden" id="announcement-sidebar-badge" aria-hidden="true"></span><svg class="update-available-badge is-hidden" id="update-sidebar-badge" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg></button>
       </div>
     </aside>
     <div class="watching-return-tooltip is-hidden" id="watching-return-tooltip" role="tooltip"><span class="watching-return-kicker" data-i18n="watching.continue">继续观看</span><strong id="watching-return-tooltip-title"></strong><span class="watching-return-meta" id="watching-return-tooltip-meta"></span></div>
@@ -154,6 +154,12 @@
           <div id="filter-rows"><div class="filter-status" data-i18n="search.loadingDrama">正在读取筛选条件…</div></div>
           <div class="filter-row filter-row-note"><span data-i18n="search.filterHint">左右选择，上下切换筛选项</span></div>
         </div>
+        <section id="search-reservation-section" class="search-reservation-section is-hidden" aria-labelledby="search-reservation-title">
+          <div class="search-result-head"><strong id="search-reservation-title" data-i18n="search.reservable">可预约新剧</strong><span id="search-reservation-count"></span></div>
+          <div id="search-reservation-list" class="calendar-list" data-focus-zone="searchReservationItems"></div>
+          <div id="search-reservation-status" class="search-reservation-status" role="status" aria-live="polite"></div>
+          <button id="search-reservation-retry" class="search-reservation-retry list-retry is-hidden" data-focus="search-reservation-retry" data-i18n="common.retry">重试</button>
+        </section>
         <div class="search-result-head"><strong id="search-result-title" data-i18n="search.allDrama">全部短剧</strong><span id="search-result-count"></span></div>
         <div id="ai-search-status" class="ai-search-status is-hidden" role="status" aria-live="polite"></div>
         <div class="search-results" id="search-results" data-focus-zone="searchResults" aria-live="polite"></div>
@@ -190,8 +196,10 @@
               <div class="rank-filter-heading"><span data-i18n="search.filter">筛选：</span><strong id="rank-filter-state" data-i18n="rank.hot">全部 · 热播榜</strong><button class="rank-filter-toggle" id="rank-filter-toggle" data-action="toggle-rank-filters" data-focus="rank-filter-toggle" aria-expanded="false" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-filter" xlink:href="#icon-filter"></use></svg><span class="action-button-label" data-i18n="search.expandFilter">展开筛选</span></span></button></div>
               <div id="rank-panels" class="rank-panels" data-focus-zone="rankPanels"></div>
             </div>
-            <div class="rank-list" id="rank-list" data-focus-zone="rankItems" aria-live="polite"></div>
-            <div id="rank-pagination" class="list-status" role="status"></div>
+            <div class="rank-list-scroll" id="rank-list-scroll">
+              <div class="rank-list" id="rank-list" data-focus-zone="rankItems" aria-live="polite"></div>
+              <div id="rank-pagination" class="list-status" role="status"></div>
+            </div>
           </div>
         </div>
           <section class="rank-radar-view is-hidden" id="rank-radar-view" aria-label="榜单雷达" data-i18n-aria-label="rank.radar">
@@ -271,14 +279,14 @@
               <h1 data-i18n="nav.follow">追更</h1>
               <div class="follow-tabs" id="follow-tabs" data-focus-zone="followTabs" role="tablist" aria-label="更新提醒、预约与追更" data-i18n-aria-label="follow.sections">
                 <button type="button" class="follow-tab" id="follow-tab-notifications" data-follow-view="notifications" data-focus="follow-tab-notifications" role="tab" aria-selected="false" aria-controls="follow-notification-view"><span data-i18n="follow.notifications">更新提醒</span><span class="follow-notification-badge is-hidden" id="follow-notifications-badge"></span></button>
-                <button type="button" class="follow-tab" id="follow-tab-reservations" data-follow-view="reservations" data-focus="follow-tab-reservations" role="tab" aria-selected="false" aria-controls="reservations-view" data-i18n="nav.reservations">预约</button>
-                <button type="button" class="follow-tab is-active" id="follow-tab-follow" data-follow-view="follow" data-focus="follow-tab-follow" role="tab" aria-selected="true" aria-controls="follow-list-view" data-i18n="nav.follow">追更</button>
+                <button type="button" class="follow-tab is-active" id="follow-tab-reservations" data-follow-view="reservations" data-focus="follow-tab-reservations" role="tab" aria-selected="true" aria-controls="reservations-view" data-i18n="nav.reservations">预约</button>
+                <button type="button" class="follow-tab" id="follow-tab-follow" data-follow-view="follow" data-focus="follow-tab-follow" role="tab" aria-selected="false" aria-controls="follow-list-view" data-i18n="nav.follow">追更</button>
               </div>
             </div>
           </div>
-          <div class="follow-actions" data-focus-zone="followActions"><button class="library-toolbar-button follow-action" id="follow-refresh" data-focus="follow-refresh" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg><span class="action-button-label" data-i18n="common.refresh">刷新</span></span></button></div>
+          <div class="follow-actions is-hidden" data-focus-zone="followActions"><button class="library-toolbar-button follow-action" id="follow-refresh" data-focus="follow-refresh" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg><span class="action-button-label" data-i18n="common.refresh">刷新</span></span></button></div>
         </div>
-        <div id="follow-list-view" role="tabpanel" aria-hidden="false" aria-labelledby="follow-tab-follow">
+        <div class="is-hidden" id="follow-list-view" role="tabpanel" aria-hidden="true" aria-labelledby="follow-tab-follow">
           <div class="follow-grid" id="follow-grid" data-focus-zone="followItems" aria-live="polite"></div>
           <div id="follow-pagination" class="list-status" role="status"></div>
         </div>
@@ -286,7 +294,7 @@
           <div class="follow-notification-heading"><strong data-i18n="follow.notifications">更新提醒</strong><button class="library-toolbar-button follow-notification-action" id="follow-notifications-read-all" data-focus="follow-notifications-read-all" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-check" xlink:href="#icon-check"></use></svg><span class="action-button-label" data-i18n="follow.markAllRead">全部标为已读</span></span></button></div>
           <div class="follow-notification-list" id="follow-notification-list" data-focus-zone="followNotifications" aria-live="polite"></div>
         </div>
-        <div class="reservations-view is-hidden" id="reservations-view" role="tabpanel" aria-hidden="true" aria-labelledby="follow-tab-reservations">
+        <div class="reservations-view" id="reservations-view" role="tabpanel" aria-hidden="false" aria-labelledby="follow-tab-reservations">
           <div class="reservation-tabs" data-focus-zone="reservationTabs" role="tablist" aria-label="预约状态" data-i18n-aria-label="reservation.status">
             <button type="button" class="reservation-tab is-active" data-reservation-mode="online" data-focus="reservation-online" role="tab" aria-selected="true" data-i18n="common.online">已上线</button>
             <button type="button" class="reservation-tab" data-reservation-mode="upcoming" data-focus="reservation-upcoming" role="tab" aria-selected="false" data-i18n="common.upcoming">待上线</button>
@@ -358,12 +366,17 @@
               <button type="button" class="account-action" id="account-method-phone" data-focus="account-method-phone" aria-pressed="false" data-i18n="account.phoneLogin">手机号登录</button>
             </div>
             <div id="account-qr-panel" class="account-qr-panel is-hidden">
-              <h2 data-i18n="account.qrLogin">扫码登录</h2>
-              <p data-i18n="account.qrHint">打开手机红果短剧 App，扫描二维码并确认登录</p>
               <div class="account-login-qr-box"><img id="account-login-qr-image" class="is-hidden" width="280" height="280" alt="红果 App 登录二维码" data-i18n-alt="account.qrAlt"></div>
-              <p id="account-login-qr-status" class="account-qr-status" role="status" aria-live="polite"></p>
-              <p id="account-login-qr-expiry" class="account-footnote"></p>
-              <div class="account-form-actions"><button type="button" class="account-action account-primary" id="account-qr-refresh" data-focus="account-qr-refresh" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg><span class="action-button-label" data-i18n="account.qrRefresh">重新获取</span></span></button><button type="button" class="account-action" id="account-qr-cancel" data-focus="account-qr-cancel" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-close" xlink:href="#icon-close"></use></svg><span class="action-button-label" data-i18n="common.cancel">取消</span></span></button></div>
+              <div class="account-qr-copy">
+                <p class="account-qr-hint" data-i18n="account.qrHint">打开手机红果短剧 App，扫描二维码并确认登录</p>
+                <p id="account-login-qr-status" class="account-qr-status" role="status" aria-live="polite"></p>
+                <p id="account-login-qr-expiry" class="account-footnote"></p>
+                <div class="account-form-actions"><button type="button" class="account-action account-primary" id="account-qr-refresh" data-focus="account-qr-refresh" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg><span class="action-button-label" data-i18n="account.qrRefresh">重新获取</span></span></button><button type="button" class="account-action" id="account-qr-cancel" data-focus="account-qr-cancel" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-close" xlink:href="#icon-close"></use></svg><span class="action-button-label" data-i18n="common.cancel">取消</span></span></button></div>
+                <div class="account-qr-sync-note">
+                  <strong data-i18n="ui.notLoggedInLocal">未登录 · 记录保存在本机</strong>
+                  <p data-i18n="ui.loginSyncCopy">收藏、点赞、观看历史和播放进度会与红果账号同步。</p>
+                </div>
+              </div>
             </div>
             <div id="account-login-form">
               <h2 data-i18n="account.phoneLogin">手机号登录</h2>
@@ -394,7 +407,7 @@
             <button type="button" class="settings-category" data-settings-category="interface" aria-controls="settings-content" aria-pressed="true" data-focus="settings-category-interface" data-i18n="settings.categoryInterface">界面与导航</button>
             <button type="button" class="settings-category" data-settings-category="playback" aria-controls="settings-content" aria-pressed="false" data-focus="settings-category-playback" data-i18n="settings.categoryPlayback">播放</button>
             <button type="button" class="settings-category" data-settings-category="danmaku" aria-controls="settings-content" aria-pressed="false" data-focus="settings-category-danmaku" data-i18n="settings.categoryDanmaku">弹幕</button>
-            <button type="button" class="settings-category" data-settings-category="system" aria-controls="settings-content" aria-pressed="false" data-focus="settings-category-system"><span data-i18n="settings.categorySystem">系统与诊断</span><span id="settings-announcement-badge" class="settings-category-dot is-hidden" aria-hidden="true"></span></button>
+            <button type="button" class="settings-category" data-settings-category="system" aria-controls="settings-content" aria-pressed="false" data-focus="settings-category-system"><span data-i18n="settings.categorySystem">系统与诊断</span><span id="settings-announcement-badge" class="settings-category-dot is-hidden" aria-hidden="true"></span><svg class="update-available-badge is-hidden" id="update-system-badge" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg></button>
           </nav>
           <div class="settings-content" id="settings-content">
         <section class="settings-card app-update-card is-hidden" id="system-announcements-card" data-settings-group="system" aria-live="polite">
@@ -515,7 +528,7 @@
         <div class="settings-card app-update-card" id="app-update-card" data-settings-group="system">
           <h2 data-i18n="settings.updates">版本更新</h2>
           <p><span data-i18n="settings.currentVersion">当前版本 </span><strong id="app-current-version" data-i18n="ui.readingVersion">读取中…</strong></p>
-          <p id="app-update-state" role="status" aria-live="polite" data-i18n="ui.updateDefault">启动后每天自动检查一次，播放时不打扰。</p>
+          <p id="app-update-state" role="status" aria-live="polite" data-i18n="ui.updateDefault">启动后每小时自动检查一次，播放时不打扰。</p>
           <div class="app-update-actions"><button class="app-update-action account-action" id="app-check-update" data-focus="app-check-update" data-i18n="settings.checkUpdates">检查更新</button><button class="app-update-action account-action is-hidden" id="desktop-download-update" data-focus="desktop-download-update" data-i18n="ui.downloadZip">下载更新 ZIP</button><button class="app-update-action account-action is-hidden" id="desktop-open-update-folder" data-focus="desktop-open-update-folder" data-i18n="settings.openFolder">打开所在文件夹</button><button class="app-update-action account-action is-hidden" id="app-open-licenses" data-focus="app-open-licenses" data-i18n="settings.licenses">开源许可</button></div>
           <pre id="desktop-update-notes" class="desktop-update-notes is-hidden"></pre>
         </div>
@@ -739,6 +752,8 @@
   <script src="/danmaku-content.js"></script>
   <script src="/sms-verification.js"></script>
   <script src="/account-scan.js"></script>
+  <script src="/reservation-confirmation.js"></script>
+  <script src="/reservation-search.js"></script>
   <script src="/phone-countries.js"></script>
   <section id="search-scan-modal" class="search-scan-modal is-hidden" aria-hidden="true"><div class="search-scan-dialog" role="dialog" aria-modal="true" aria-labelledby="search-scan-title"><h2 id="search-scan-title" data-i18n="ui.scanSearchTitle">手机扫码搜索</h2><p id="search-scan-copy" data-i18n="ui.scanSearchCopy">手机输入或粘贴剧名，发送后在电视上搜索</p><div class="search-scan-qr-box"><img id="search-scan-qr" class="is-hidden" width="240" height="240" alt="扫码输入剧名" data-i18n-alt="ui.searchQrAlt"></div><p id="search-scan-status" role="status" aria-live="polite"></p><p id="search-scan-hint" class="search-scan-hint" data-i18n="ui.scanHint">手机和电视需在同一局域网<br>二维码5分钟有效，关闭后失效</p><div class="search-scan-actions"><button id="search-scan-refresh" class="search-scan-action" data-focus="search-scan-refresh" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-retry" xlink:href="#icon-retry"></use></svg><span class="action-button-label" data-i18n="ui.scanRefresh">刷新二维码</span></span></button><button id="search-scan-close" class="search-scan-action" data-focus="search-scan-close" data-action-icon="true"><span class="action-button-content"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-back" xlink:href="#icon-back"></use></svg><span class="action-button-label" data-i18n="ui.scanBackSearch">返回搜索</span></span></button></div></div></section>
   <script src="/search-history.js"></script>

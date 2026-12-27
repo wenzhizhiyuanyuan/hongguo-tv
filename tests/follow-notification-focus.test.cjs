@@ -129,7 +129,7 @@ function fixture(count = 3, options = {}) {
   });
   vm.runInContext(slice('zoneOf', 'goFocus') + slice('moveWithinZone', 'accountKeypadOpen') +
     slice('renderNotificationBadge', 'updateFollowNotificationAccess') +
-    slice('renderFollowNotifications', 'acceptNotificationData') + slice('firstFollowViewFocus', 'submitSearch'), context);
+    slice('renderFollowNotifications', 'acceptNotificationData') + slice('followEntryView', 'submitSearch'), context);
   return { c: context, root, notificationsTab, follow, reservations, refresh, actions, list, grid, view, readAll, notificationList, reservationsView, reservation, card, plays, sidebar, sidebarBadge, node, visible };
 }
 
@@ -137,7 +137,9 @@ test('follow page exposes three sibling tabs in visible and remote navigation or
   const tabOrder = Array.from(html.matchAll(/<button[^>]*\bid="(follow-tab-(?:notifications|follow|reservations))"/g), m => m[1]);
   assert.deepEqual(tabOrder, ['follow-tab-notifications', 'follow-tab-reservations', 'follow-tab-follow']);
   assert.match(html, /id="follow-tabs"[^>]*aria-label="更新提醒、预约与追更"/);
-  assert.match(html, /class="follow-tab is-active"[^>]*id="follow-tab-follow"/);
+  assert.match(html, /class="follow-tab is-active"[^>]*id="follow-tab-reservations"[^>]*aria-selected="true"/);
+  assert.match(html, /class="reservations-view"[^>]*id="reservations-view"[^>]*aria-hidden="false"/);
+  assert.match(html, /class="is-hidden"[^>]*id="follow-list-view"[^>]*aria-hidden="true"/);
   for (const [locale, label] of [['zh-CN', '更新提醒、预约与追更'], ['zh-TW', '更新提醒、預約與追更'], ['ja-JP', '更新通知、予約、フォロー']]) {
     const localeSource = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/locales/' + locale + '.js'), 'utf8');
     assert.ok(localeSource.includes(label), locale);
@@ -254,6 +256,22 @@ test('focusing a notification keeps the complete row outline inside the scroll v
   f.plays[0].listeners.focus(); assert.equal(list.scrollTop, 100);
 });
 
+test('first and last fitting reminders reach both real scroll boundaries including padding', () => {
+  const f = fixture();
+  const [first, middle, last] = f.plays;
+  const list = { firstElementChild: first, lastElementChild: last, clientHeight: 300, scrollHeight: 750, scrollTop: 120, getBoundingClientRect: () => ({ top: 100, bottom: 400 }) };
+  f.c.followNotificationList = list;
+  for (const row of f.plays) f.c.keepNotificationActionVisible(row);
+  first.listeners.focus();
+  assert.equal(list.scrollTop, 0);
+  last.listeners.focus();
+  assert.equal(list.scrollTop, 450);
+  list.scrollTop = 210;
+  middle.getBoundingClientRect = () => ({ top: 200, bottom: 304 });
+  middle.listeners.focus();
+  assert.equal(list.scrollTop, 210);
+});
+
 test('repeated account polls preserve the focused reminder row and its scroll position', async () => {
   {
     const f = fixture();
@@ -335,8 +353,8 @@ test('a reminder response from the previous account is discarded after an accoun
 test('rendered reminder is a full-width button with timestamp and direct mark-read/play action', () => {
   const f = fixture(0, { unread: 1 });
   const calls = [];
-  f.c.followNotificationItems = [{ id: 'notice-42', series_id: 'series-42', title: '测试短剧', created_at: 1,
-    drama: { series_id: 'series-42', title: '测试短剧', episode_count: 80 } }];
+  f.c.followNotificationItems = [{ id: 'notice-42', series_id: 'series-42', title: '测试短剧', created_at: 1, message: '《测试短剧》更新到第80集',
+    drama: { series_id: 'series-42', title: '测试短剧', episode_count: 80, intro: '不应出现的简介', heat: '不应出现的热度' } }];
   f.c.setContentLabel = (node, text) => node.setAttribute('aria-label', text);
   f.c.setContentText = (node, text) => { node.textContent = text; };
   f.c.setCover = () => {};
@@ -351,9 +369,14 @@ test('rendered reminder is a full-width button with timestamp and direct mark-re
   assert.equal(row.classList.contains('follow-notification-row'), true);
   assert.equal(row.classList.contains('follow-notification-play'), true);
   assert.equal(row.classList.contains('is-unread'), true);
-  assert.equal(row.attributes['aria-label'], '播放：测试短剧');
+  assert.equal(row.attributes['aria-label'], '播放：测试短剧 · 更新到第80集');
   assert.equal(row.dataset.focus, 'follow-notice-play-notice-42');
   assert.equal(row.children.length, 1, 'one content block, no extra button');
+  const copy = row.children[0].children[1];
+  assert.deepEqual(copy.children.map(child => [child.className, child.textContent]), [
+    ['follow-notification-title', '测试短剧'],
+    ['follow-notification-message', '更新到第80集']
+  ]);
   assert.equal(row.children[0].children[2].tagName, 'TIME');
   assert.equal(row.children[0].children[2].textContent, '12/25 09:00');
   row.listeners.click();
@@ -363,6 +386,9 @@ test('rendered reminder is a full-width button with timestamp and direct mark-re
   const rowCss = appCss.match(/\.follow-notification-row \{([^}]+)\}/)[1];
   assert.match(rowCss, /display: block;/);
   assert.match(rowCss, /width: 100%;/);
+  assert.match(rowCss, /min-height: 104px;/);
+  assert.match(appCss, /\.follow-notification-image \{[^}]*width: 60px; height: 90px;/);
+  assert.match(appCss, /\.follow-notification-message \{[^}]*font-size: 17px;/);
   assert.doesNotMatch(rowCss, /grid-template-columns/);
   assert.match(appCss, /\.follow-notification-time \{[^}]*text-align: right/);
   assert.match(appCss, /\.follow-notification-play\.is-focused,[^}]*box-shadow: 0 0 0 3px #fff/);
@@ -417,4 +443,20 @@ test('returning from player locates the same reminder after mark-read and activa
   context.activatePage = () => { visibleRows = [first]; };
   context.leavePlayer();
   assert.equal(focus, first, 'missing reminder falls back to the first visible row');
+});
+
+test('fresh follow entry prioritizes known unread reminders, otherwise reservations, while player return keeps the original tab', () => {
+  const f = fixture(3,{loggedIn:true,unread:0});
+  assert.match(source, /switchFollowView\(followEntryView\(restoring\), false, restoring\)/);
+  assert.equal(f.c.followEntryView(false), 'reservations');
+  f.c.followNotificationUnread = 3;
+  assert.equal(f.c.followEntryView(false), 'notifications');
+  for (const tab of ['notifications','reservations','follow']) {
+    f.c.followView = tab;
+    assert.equal(f.c.followEntryView(true), tab);
+  }
+  f.c.followNotificationUnread = 0;
+  assert.equal(f.c.followEntryView(false), 'reservations');
+  const guest = fixture(3,{loggedIn:false,unread:4});
+  assert.equal(guest.c.followEntryView(false), 'reservations', 'do not route on another account’s unread count');
 });

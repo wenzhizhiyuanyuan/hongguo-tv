@@ -29,7 +29,11 @@ test('TV poster labels have two reserved lines without altering poster sizing or
   assert.match(titleBlock[1], /font-size: 17px;/);
   assert.match(titleBlock[1], /white-space: normal;/);
   assert.match(titleBlock[1], /-webkit-line-clamp: 2;/);
-  assert.doesNotMatch(css, /(?:aspect-ratio|grid-template-columns|\.side-item|\.sidebar\s*\{)/);
+  // Rank rows are list cards, not the poster grids governed by this test.
+  const nonRankRules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+    .filter(rule => !rule[1].includes('.rank-row'));
+  for (const rule of nonRankRules) assert.doesNotMatch(rule[2], /(?:aspect-ratio|grid-template-columns)/);
+  assert.doesNotMatch(css, /(?:\.side-item|\.sidebar\s*\{)/);
   assert.match(css, /\.library-progress \{ height: 4px; background: #50515e; \}/);
 });
 
@@ -60,6 +64,7 @@ function node(classes = '', id = '') {
   n.getAttribute = name => n.attrs[name];
   n.removeAttribute = name => delete n.attrs[name];
   n.addEventListener = (name, cb) => n.events[name] = cb;
+  n.querySelector = selector => n.querySelectorAll(selector)[0] || null;
   n.querySelectorAll = selector => {
     const names = selector.split('.').filter(Boolean);
     return n.children.flatMap(el => [
@@ -108,8 +113,7 @@ function fixture(desktopShell = false) {
     },
     zoneOf: el => el.classList.contains('rank-filter-open') ? 'rankFilters' : 'rankModal',
     focusables: selector => ids['rank-filter-options'].querySelectorAll(selector),
-    firstVisible: selector => selector === '#rank-filter-toggle, #rank-filter-open.is-inline' ?
-      (desktopShell ? ids['rank-filter-toggle'] : ids['rank-filter-open']) :
+    firstVisible: selector => selector === '#rank-filter-toggle' ? ids['rank-filter-toggle'] :
       ids['rank-filter-options'].querySelectorAll(selector)[0] || null,
     uiText: (_key, fallback) => fallback,
     goFocus: target => { state.focus = target; },
@@ -129,27 +133,61 @@ function fixture(desktopShell = false) {
     selected: () => ids['rank-filter-options'].querySelectorAll('.rank-filter-option.is-selected') };
 }
 
-test('TV moves the existing trigger and shows the selected panel only once', () => {
+test('TV uses only the original inline filter and desktop keeps its optional dialog', () => {
   const f = fixture();
   f.context.configureRankFilterLayout();
-  assert.equal(f.header.children.length, 0);
-  assert.deepEqual(f.results.children, [f.ids['rank-filter-open']]);
-  assert.equal(f.context.firstRankFilterToggle(), f.ids['rank-filter-open']);
-  f.context.updateRankFilterSummary(f.rankOptions[1].children[0]);
-  assert.equal(f.ids['rank-filter-open'].textContent, '筛选 · 男频');
-  assert.equal(f.ids['rank-filter-open'].getAttribute('aria-label'), '筛选: 真人剧 · 热播榜 · 男频');
-  assert.match(css, /html:not\(\.desktop-shell\) #rank-filter-panel \{ display: none; \}/);
-  assert.match(app, /rankFilters: '\.rank-filter-toggle, \.rank-filter-open\.is-inline'/);
-  assert.match(app, /if \(desktopShell\) \(sub && sub\.panels \|\| \[\]\)\.forEach/);
+  assert.ok(f.ids['rank-filter-open'].classList.contains('is-hidden'));
+  assert.equal(f.ids['rank-filter-open'].tabIndex, -1);
+  assert.equal(f.results.children.length, 0);
+  assert.equal(f.context.firstRankFilterToggle(), f.ids['rank-filter-toggle']);
+  f.context.updateRankFilterSummary();
+  assert.equal(f.ids['rank-filter-state'].textContent, '真人剧 · 热播榜 · 男频');
+  f.context.openRankFilter();
+  assert.equal(f.context.rankFilterOpen, false);
+  assert.match(css, /html:not\(\.desktop-shell\) #rank-filter-open \{ display: none; \}/);
+  assert.match(app, /var collapsibleFilters = updateRankFilterPanel\(sub\);/);
+  assert.doesNotMatch(app, /if \(desktopShell\) \(sub && sub\.panels/);
   const desktop = fixture(true);
   desktop.context.configureRankFilterLayout();
-  assert.deepEqual(desktop.header.children, [desktop.ids['rank-filter-open']]);
-  assert.equal(desktop.results.children.length, 0);
+  assert.ok(!desktop.ids['rank-filter-open'].classList.contains('is-hidden'));
+  assert.equal(desktop.ids['rank-filter-open'].tabIndex, 0);
   assert.equal(desktop.context.firstRankFilterToggle(), desktop.ids['rank-filter-toggle']);
 });
 
-test('combined rank filter preserves all board/panel pairs, drafts, and exact return focus', () => {
+test('TV inline filter selection immediately loads the chosen option and keeps its focus', () => {
   const f = fixture();
+  const { context: c, ids, state } = f;
+  ids['rank-tabs'] = node('rank-tabs'); ids['rank-subnav'] = node('rank-subnav'); ids['rank-panels'] = node('rank-panels');
+  ids['rank-filter-panel'] = node('rank-filter-panel is-collapsed');
+  ids['rank-filter-panel'].appendChild(node('rank-filter-heading'));
+  ids['rank-filter-panel'].appendChild(ids['rank-panels']);
+  c.document.activeElement = node();
+  c.document.querySelectorAll = () => Object.values(ids).flatMap(el => [el, ...el.children.flatMap(child => [child, ...child.children.flatMap(x => [x, ...x.children])])]).filter(el => el.dataset.focus);
+  c.zoneOf = el => el.classList.contains('rank-panel') ? 'rankPanels' : '';
+  c.isFocusTarget = el => !!el;
+  c.firstVisible = selector => selector === '.rank-panel.is-active' ? ids['rank-panels'].querySelectorAll('.rank-panel.is-active')[0] : selector === '.rank-panel' ? ids['rank-panels'].querySelectorAll('.rank-panel')[0] : ids['rank-filter-toggle'];
+  for (const name of ['rankFiltersCanCollapse','updateRankFilterPanel','toggleRankFilters','renderRankSelectors']) vm.runInContext(fn(name), c);
+  c.renderRankSelectors(f.rankOptions);
+  assert.ok(ids['rank-filter-panel'].classList.contains('is-collapsed'));
+  c.toggleRankFilters();
+  assert.equal(ids['rank-filter-toggle'].getAttribute('aria-expanded'), 'true');
+  const choice = ids['rank-panels'].querySelectorAll('.rank-panel').find(el => el.dataset.focus === 'rank-panel-gender_female');
+  assert.ok(choice);
+  c.document.activeElement = choice; choice.events.click();
+  assert.deepEqual(state.requests, [{ rank: 'human', rank_sub: 'human_hot_play', rank_panel: 'gender_female' }]);
+  assert.equal(state.focus.dataset.focus, 'rank-panel-gender_female');
+  assert.equal(c.rankFilterOpen, false);
+  c.toggleRankFilters();
+  assert.equal(ids['rank-filter-toggle'].getAttribute('aria-expanded'), 'false');
+  assert.equal(state.focus, ids['rank-filter-toggle']);
+  c.rankSelection = { rank: 'all', rank_sub: 'ranklist_subscribe', rank_panel: '' };
+  c.document.activeElement = node();
+  c.renderRankSelectors(f.rankOptions);
+  assert.ok(ids['rank-filter-panel'].classList.contains('is-hidden'), 'no empty filter panel on boards without options');
+});
+
+test('desktop optional rank filter preserves board/panel pairs, drafts, and exact return focus', () => {
+  const f = fixture(true);
   f.context.configureRankFilterLayout();
   f.context.openRankFilter();
   assert.equal(f.choices().length, 7, 'empty/default panel is the same request as board default');
@@ -179,17 +217,61 @@ test('combined rank filter preserves all board/panel pairs, drafts, and exact re
   assert.equal(f.ids['rank-filter-modal'].getAttribute('aria-hidden'), 'true');
 });
 
-test('TV rank filter D-pad has reachable close, grid and footer; desktop keeps sequential route', () => {
-  const f = fixture();
-  f.context.openRankFilter();
-  const selected = f.selected()[0], { ids, context } = f;
-  assert.equal(context.moveModalFrom(ids['rank-filter-close'], 'down'), selected);
-  assert.equal(context.moveModalFrom(selected, 'up'), ids['rank-filter-close']);
-  assert.equal(context.moveModalFrom(selected, 'down'), ids['rank-filter-apply']);
-  assert.equal(context.moveModalFrom(ids['rank-filter-apply'], 'left'), ids['rank-filter-cancel']);
-  assert.equal(context.moveModalFrom(ids['rank-filter-cancel'], 'right'), ids['rank-filter-apply']);
-  assert.equal(context.moveModalFrom(ids['rank-filter-apply'], 'up'), selected);
+test('desktop optional filter keeps its sequential navigation', () => {
   const desktop = fixture(true);
   desktop.context.openRankFilter();
   assert.equal(desktop.context.moveModalFrom(desktop.selected()[0], 'down'), 'desktop-sequential');
+});
+
+test('TV rank list reserves focus clearance, compact cards and consistent low-contrast outlines', () => {
+  assert.match(css, /html:not\(\.desktop-shell\) \.rank-list \{ padding-top: 12px; gap: 12px; \}/);
+  assert.match(css, /html:not\(\.desktop-shell\) \.rank-row \{[^}]*min-height: 138px;[^}]*background: #1d1e27;[^}]*scroll-margin: 12px;/);
+  assert.match(css, /html:not\(\.desktop-shell\) \.rank-row \{[^}]*border: 1px solid #30313c;/);
+  assert.match(css, /html:not\(\.desktop-shell\) \.rank-row\.is-focused,[\s\S]*?border-color: #fff;\s*box-shadow: 0 0 0 3px #fff;/);
+  assert.doesNotMatch(css, /rank-row-detail|rank-row-actor/);
+  assert.match(css, /html:not\(\.desktop-shell\) \.publication-row,\s*html:not\(\.desktop-shell\) \.follow-notification-row:not\(\.is-unread\) \{ border-color: #30313c; \}/);
+  assert.match(css, /html\.legacy-flex-gap:not\(\.desktop-shell\) \.rank-row \+ \.rank-row \{ margin-top: 12px; \}/);
+  assert.match(css, /html\.legacy-grid:not\(\.desktop-shell\) \.rank-row \{ gap: 0; \}/);
+});
+
+test('TV rank shell bounds its own scrollports without changing desktop document scrolling', () => {
+  assert.match(html, /id="rank-list-scroll">\s*<div class="rank-list"[^>]*>[\s\S]*?id="rank-pagination"/);
+  assert.match(css, /html:not\(\.desktop-shell\) #rank-page \{[^}]*flex-direction: column;[^}]*overflow: hidden;/);
+  for (const name of ['rank-subnav', 'rank-panels', 'rank-list-scroll']) {
+    assert.match(css, new RegExp('html:not\\(\\.desktop-shell\\) #rank-page \\.' + name + ' \\{[^}]*overflow-y: auto;'));
+  }
+  assert.match(css, /html:not\(\.desktop-shell\) #rank-page \.rank-filter-panel \{[^}]*max-height: 40%;/);
+  assert.match(fn('checkListTail'), /closest\('#rank-list-scroll'\)[\s\S]*?!desktopShell/);
+  assert.match(fn('loadRank'), /!desktopShell[^;]*rank-list-scroll[^;]*scrollTop = 0/);
+});
+
+test('rank focus reveals only the intended port with scaled coordinates and a safe edge', () => {
+  let elementTop = 220;
+  const port = {
+    getBoundingClientRect: () => ({ top: 100, height: 200 }),
+    offsetHeight: 100, clientHeight: 100, clientTop: 0,
+    scrollHeight: 400, scrollTop: 10
+  };
+  let nativeScroll = 0;
+  const element = {
+    getBoundingClientRect: () => ({ top: elementTop, bottom: elementTop + 100 }),
+    scrollIntoView: () => nativeScroll++
+  };
+  const context = vm.createContext({desktopShell: false, document: {getElementById: id => {
+    assert.equal(id, 'rank-list-scroll');
+    return port;
+  }}});
+  vm.runInContext(fn('revealRankFocus'), context);
+  context.revealRankFocus(element, 'rank-list-scroll');
+  assert.equal(port.scrollTop, 26); // 32 physical px at a 2x canvas scale.
+  elementTop = 130;
+  context.revealRankFocus(element, 'rank-list-scroll');
+  assert.equal(port.scrollTop, 26);
+  elementTop = 90;
+  context.revealRankFocus(element, 'rank-list-scroll');
+  assert.equal(port.scrollTop, 15);
+  assert.equal(nativeScroll, 0);
+  context.desktopShell = true;
+  context.revealRankFocus(element, 'rank-list-scroll');
+  assert.equal(nativeScroll, 1);
 });
