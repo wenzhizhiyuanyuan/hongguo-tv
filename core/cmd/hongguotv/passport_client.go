@@ -151,7 +151,10 @@ func (c *passportClient) requestWithSignatureHeaders(ctx context.Context, path, 
 	if resp.StatusCode != 200 {
 		return nil, newPassportHTTPError(resp)
 	}
-	limit := 10 << 20 // cloud JSON responses can exceed 4MiB with custom signer enabled
+	// dev-sdk raises the default to 10MiB for custom-signer cloud responses;
+	// main's 7.4.3.32 bookmall recommendation paths need up to 16MiB.
+	// On upstream merges keep the larger limit for each scope (union of both).
+	limit := 10 << 20
 	if c.signatureVersion == "7.4.3.32" && (path == "/reading/bookapi/bookmall/tab/v1/" || path == "/reading/bookapi/bookmall/cell/change/v1/") {
 		limit = 16 << 20 // bounded signed-in recommendation metadata can be larger than account responses
 	}
