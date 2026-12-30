@@ -145,14 +145,11 @@ type whitelistEntry struct {
 }
 
 // whitelistEntries 顺序即调试设置页展示顺序。
-// 实测：video_detail/v1 与 video_tab 外置签名有效，默认开；其余默认关（preload 与
-// multi_video_detail/player/v1 实测外置无效，multi_video_model 两条未验证）。
+// 实测：仅 video_detail/v1 与 video_tab 两条外置签名有效，默认开；preload/v1、
+// multi_video_detail/player/v1、multi_video_model/v1/ 与 multi_video_model/player/v1
+// 四条实测外置签名不可用，已移出白名单，固定走内置签名并原样透传。
 var whitelistEntries = []whitelistEntry{
-	{Path: "/novel/player/multi_video_detail/preload/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
 	{Path: "/novel/player/video_detail/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
-	{Path: "/novel/player/multi_video_detail/player/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
-	{Path: "/novel/player/multi_video_model/v1/", Hosts: []string{"api5-normal-lq.fqnovel.com", "api5-normal-hl.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"}},
-	{Path: "/novel/player/multi_video_model/player/v1", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com", "api5-normal-sinfonlinea.fqnovel.com"}},
 	{Path: "/reading/bookapi/video_tab/multi_video_model/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
 }
 

@@ -12,7 +12,7 @@
 
 ## 行为概述
 
-- 只处理详情「集列表」与「最近观看播放」两条链路对应的 6 个上游接口（见下方白名单），
+- 只处理实测外置签名有效的 2 个上游接口（见下方白名单），
   其它请求**原样透传**（不读 body、不缓冲响应）。
 - **A（默认，内置 Go 签名）优先**：A 请求用原 headers 发送；仅当白名单请求返回
   HTTP 200 且正文为空时，才切到 **B（Unicorn 跑官方 `libmetasec_ml.so` 的真签名 +
@@ -65,14 +65,14 @@ Go 导入路径：`github.com/aston314/hongguo-tv/core/internal/custom` 与
 
 ## 白名单（host + path 精确匹配，忽略 scheme）
 
-| # | host | path |
-|---|---|---|
-| 1 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/multi_video_detail/preload/v1` |
-| 2 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/video_detail/v1/` |
-| 3 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/multi_video_detail/player/v1` |
-| 4 | `api5-normal-lq.fqnovel.com` / `api5-normal-hl.fqnovel.com` / `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/multi_video_model/v1/` |
-| 5 | `api5-normal-sinfonlineb.fqnovel.com` / `api5-normal-sinfonlinea.fqnovel.com` | `/novel/player/multi_video_model/player/v1` |
-| 6 | `api5-normal-sinfonlineb.fqnovel.com` | `/reading/bookapi/video_tab/multi_video_model/v1/` |
+| # | host | path | 外置签名默认 |
+|---|---|---|---|
+| 1 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/video_detail/v1/` | 开 |
+| 2 | `api5-normal-sinfonlineb.fqnovel.com` | `/reading/bookapi/video_tab/multi_video_model/v1/` | 开 |
+
+其余 4 条曾纳入白名单的接口（`multi_video_detail/preload/v1`、`multi_video_detail/player/v1`、
+`multi_video_model/v1/`、`multi_video_model/player/v1`）实测外置签名不可用，已移出白名单，
+固定使用内置签名；历史持久化配置中残留的条目会在加载时被 `knownWhitelistPath` 忽略。
 
 ## 日志字段
 
