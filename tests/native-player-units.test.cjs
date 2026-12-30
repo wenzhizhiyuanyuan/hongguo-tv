@@ -36,7 +36,7 @@ FakeClock.prototype.advance = function (duration) {
 };
 
 function fixture(engine = 'webview_media3', options = {}) {
-  let playbackMode = options.playbackMode || 'auto';
+  let playbackMode = options.playbackMode || options.defaultPlaybackMode || 'auto';
   const listeners = {};
   const frameCallbacks = [];
   const classNames = new Set();
@@ -96,6 +96,7 @@ function fixture(engine = 'webview_media3', options = {}) {
     engine() { return engine; },
     primaryPlayback() { return engine === 'media3' || engine === 'webview_media3' && playbackMode === 'media3'; },
     supportsPlaybackMode() { return engine === 'webview_media3'; },
+    defaultPlaybackMode() { return options.defaultPlaybackMode || 'auto'; },
     playbackMode() { return playbackMode; },
     setPlaybackMode(value) { playbackMode = value; },
     diagnostics() { return JSON.stringify(this.diagnostic || {}); },
@@ -105,7 +106,8 @@ function fixture(engine = 'webview_media3', options = {}) {
     supportsEpisodeQueue() { return options.episodeQueue === true; },
     queueNext(parent, id, payload) { this.queueCalls.push({ parent, id, data: JSON.parse(payload) }); },
     cancelQueuedNext(parent, id) { this.queueCancels.push({ parent, id }); },
-    queueCalls: [], queueCancels: [],
+    advanceQueuedNext(parent,id) { this.queueAdvances.push({parent,id}); },
+    queueCalls: [], queueCancels: [], queueAdvances: [],
     play(id, payload) { this.plays++; this.lastId = id; this.lastPayload = JSON.parse(payload); },
     plays: 0, resumes: 0, stops: 0, begins: 0, preservedBegins: 0, pauses: 0,
     resume() { this.resumes++; },
@@ -410,14 +412,16 @@ test('manual Media3 failures keep the user preference, resume HTML5 once, and re
 test('same-series manual Media3 switches preserve the player only when app.js explicitly requests it', async () => {
   const f=fixture('webview_media3',{playbackMode:'media3'}),video=f.document.getElementById('hero-video');
   const adapter=f.context.window.HongguoNativePlaybackAdapter;
-  video.src='/media/episode-1.mp4';video.setSourceCodec('hvc1.1.6.L186');await video.play();
+  video.src='/media/episode-1.mp4';video.setSourceCodec('hvc1.1.6.L186',1924,1080);await video.play();
   assert.equal(f.bridge.lastPayload.video_codec,'hvc1.1.6.L186');
+  assert.equal(f.bridge.lastPayload.video_width,1924);assert.equal(f.bridge.lastPayload.video_height,1080);
   const begins=f.bridge.begins;
   assert.equal(adapter.preservePlayerForNextSource(),true);
   video.src='/media/episode-2.mp4';video.load();await video.play();
   assert.equal(f.bridge.preservedBegins,1,'the source is retained once when the new media item is loaded');
   assert.equal(f.bridge.begins,begins,'the retained player is not released at the transition boundary');
   assert.equal(f.bridge.plays,2);
+  assert.equal(f.bridge.lastPayload.video_width,0);assert.equal(f.bridge.lastPayload.video_height,0);
   video.src='';
   assert.ok(f.bridge.stops>0,'an explicit source clear still releases the native route');
 });
@@ -461,6 +465,66 @@ test('Media3 queue advances callback identity without reloading or changing audi
   assert.deepEqual({play:f.bridge.plays,begin:f.bridge.begins,preserve:f.bridge.preservedBegins,volume:f.bridge.volumeCalls.length},calls);
   assert.equal(a.queueNext({...data,path:'/media/third.mp4'},{accept:()=>true,transition(){}}),true);
   assert.equal(f.bridge.queueCalls[1].parent,queued.id,'the next queue is owned by the successor');
+});
+
+test('manual D-pad handoff requires queue-ready and saves the actual unfinished position',async()=>{
+  const f=fixture('webview_media3',{playbackMode:'media3',episodeQueue:true}),v=f.document.getElementById('hero-video');
+  const a=f.context.window.HongguoNativePlaybackAdapter;
+  v.src='/media/first.mp4';await v.play();const old=f.bridge.lastId;
+  f.context.window.HongguoNativePlayback.event(old,'frame',{width:1924,height:1080});
+  f.context.window.HongguoNativePlayback.event(old,'playing');
+  f.context.window.HongguoNativePlayback.progress(old,22000,60000);
+  let oldProgress,ended=0;
+  v.addEventListener('ended',()=>ended++);
+  assert.equal(a.queueNext({path:'/media/next.mp4'},{accept:()=>true,transition:prev=>oldProgress=prev}),true);
+  const q=f.bridge.queueCalls[0];
+  assert.equal(a.advanceQueuedNext(),false,'not acknowledged');
+  f.context.window.HongguoNativePlayback.event(old,'queue-ready',{id:q.id});
+  assert.equal(a.advanceQueuedNext(),true);assert.equal(a.advanceQueuedNext(),true);
+  assert.equal(f.bridge.queueAdvances.length,1,'repeated key cannot advance twice');
+  f.context.window.HongguoNativePlayback.event(old,'queue-transition',{id:q.id,automatic:false,manual:true,previous_position_ms:22123,previous_duration_ms:60000});
+  assert.equal(oldProgress.position,22.123);assert.equal(oldProgress.duration,60);assert.equal(oldProgress.completed,false);
+  assert.equal(v.src,'/media/next.mp4');assert.equal(v.paused,false);assert.equal(ended,0);assert.equal(f.bridge.plays,1);
+});
+
+test('manual queue refusal only invokes the intended fallback once, with no fake ended event',async()=>{
+  const f=fixture('webview_media3',{playbackMode:'media3',episodeQueue:true}),v=f.document.getElementById('hero-video');
+  const a=f.context.window.HongguoNativePlaybackAdapter;
+  v.src='/media/first.mp4';await v.play();const old=f.bridge.lastId;
+  f.context.window.HongguoNativePlayback.event(old,'playing');
+  let fallback=0,ended=0;
+  v.addEventListener('ended',()=>ended++);
+  a.queueNext({path:'/media/next.mp4'},{manualFailed(){fallback++}});
+  const q=f.bridge.queueCalls[0];
+  f.context.window.HongguoNativePlayback.event(old,'queue-ready',{id:q.id});
+  assert.equal(a.advanceQueuedNext(),true);
+  f.context.window.HongguoNativePlayback.event(old,'queue-unavailable',{id:q.id});
+  f.context.window.HongguoNativePlayback.event(old,'queue-unavailable',{id:q.id});
+  assert.equal(fallback,1);assert.equal(ended,0);assert.equal(v.src,'/media/first.mp4');
+});
+
+test('a lost manual queue callback falls back once, and a source change cancels the timer',async()=>{
+  for(const changed of [false,true]){
+    const f=fixture('webview_media3',{playbackMode:'media3',episodeQueue:true}),v=f.document.getElementById('hero-video');
+    const a=f.context.window.HongguoNativePlaybackAdapter;
+    v.src='/media/first.mp4';await v.play();const old=f.bridge.lastId;
+    f.context.window.HongguoNativePlayback.event(old,'playing');let fallback=0;
+    a.queueNext({path:'/media/next.mp4'},{manualFailed(){fallback++}});
+    const q=f.bridge.queueCalls[0];f.context.window.HongguoNativePlayback.event(old,'queue-ready',{id:q.id});
+    assert.equal(a.advanceQueuedNext(),true);
+    if(changed){v.src='/media/other.mp4';await v.play();}
+    f.clock.advance(2500);
+    assert.equal(fallback,changed?0:1);
+    assert.equal(f.bridge.queueCancels.length,1);
+  }
+});
+
+test('MPV passes a prepared-next hint only for the current source, and clears it on replacement',async()=>{
+  const f=fixture('mpv'),v=f.document.getElementById('hero-video');
+  v.src='/media/first.mp4';v.setSourceCodec('bytevc1',1924,1080,true);await v.play();
+  assert.equal(f.bridge.lastPayload.prepared_episode,true);
+  v.src='/media/next.mp4';await v.play();
+  assert.equal(f.bridge.lastPayload.prepared_episode,false);
 });
 
 test('cancelled native boundary defers to the original ended path once and manual source changes discard it',async()=>{
@@ -973,7 +1037,8 @@ test('MPV bridge waits for the stop fence before retiring a player whose Surface
   assert.match(surface, /surfaceReady = false;\s*surfaceEpoch\+\+;[\s\S]*if \(action == MpvSurfaceLifecyclePolicy\.Action\.DEFER_STOPPING_SESSION\) \{[\s\S]*return;/);
   assert.doesNotMatch(surface, /DEFER_STOPPING_SESSION\) \{\s*finishStopBoundary/);
   assert.doesNotMatch(surface, /retire\(stoppingPlayer\)/);
-  assert.match(surface, /MpvSurfaceLifecyclePolicy\.Action\.RECREATE_ACTIVE_SESSION\) guarded\(s/);
+  assert.match(surface, /MpvSurfaceLifecyclePolicy\.Action\.RECREATE_ACTIVE_SESSION\) suspendForSurfaceRecreation\(s\)/);
+  assert.match(surface, /private void suspendForSurfaceRecreation\(Session target\)[\s\S]*guarded\(target,[\s\S]*target\.position = Math\.max\(0,[\s\S]*dispose\(target\)/);
   assert.match(surface, /MpvSurfaceLifecyclePolicy\.Action\.RETIRE_ORPHAN/);
   assert.match(stop, /stopSurfaceEpoch = surfaceEpoch;[\s\S]*stopFence\.begin\(/);
   assert.match(finish, /boolean sameSurface = !hadFence \|\| stopSurfaceEpoch == surfaceEpoch;[\s\S]*canReuseStoppedPlayer\([\s\S]*if \(!canReuse\) retire\(stopped\);/);
@@ -1078,4 +1143,23 @@ test('optional portrait capture is bound to the active native source and never s
   f.document.getElementById('hero-video').src='/media/new.mp4';
   assert.equal(adapter.capturePortraitBackdrop(id,'5'),false);
   assert.equal(received.length,1);
+});
+
+test('standard default is Media3, retains bounded HTML5 fallback and explicit HTML5 preference', async () => {
+  const f=fixture('webview_media3',{defaultPlaybackMode:'media3'}),v=f.document.getElementById('hero-video'),a=f.context.window.HongguoNativePlaybackAdapter;
+  const states=[],settings=createPlaybackRoute({bridge:f.bridge,render:s=>states.push(s)});
+  assert.equal(states[0].mode,'media3');
+  assert.equal(states[0].defaultMode,'media3');
+  v.src='/media/first.mp4';await v.play();
+  assert.equal(a.isNative(),true);assert.equal(f.bridge.plays,1);
+  f.context.window.HongguoNativePlayback.progress(f.bridge.lastId,12500,48000);
+  f.context.window.HongguoNativePlayback.event(f.bridge.lastId,'error',{kind:'decoder'});
+  assert.equal(a.isNative(),false);assert.equal(v.currentTime,12.5);assert.equal(v.src,'/media/first.mp4');
+  f.emit('error');assert.equal(f.bridge.plays,1,'no repeated cycle');
+  v.src='/media/second.mp4';await v.play();assert.equal(a.isNative(),true);assert.equal(f.bridge.plays,2);
+  assert.equal(settings.choose('auto'),true);assert.equal(a.isNative(),true,'new preference waits until source boundary');
+  v.src='/media/third.mp4';await v.play();assert.equal(a.isNative(),false);assert.equal(f.bridge.plays,2);
+  assert.equal(states.at(-1).defaultMode,'media3');
+  assert.equal(states.at(-1).mode,'auto');
+  assert.match(states.at(-1).message,/HTML5 优先/);
 });

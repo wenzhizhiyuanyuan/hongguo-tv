@@ -215,6 +215,7 @@
   // Explicit Wails configuration or ?platform=desktop; TV browser previews
   // retain the Android interaction model but do not expose native settings.
   var desktopShell = !!window.HongguoDesktop;
+  var desktopMediaCache = desktopShell && window.HongguoDesktopMediaCache ? window.HongguoDesktopMediaCache.create(window) : null;
   var desktopPointerFocus = null;
   var autoCinemaPlatform = desktopShell ? 'desktop' : androidShell ? 'android' : webosShell ? 'webos' : 'desktop';
   var autoCinemaEnabled = autoCinemaPlatform === 'android' || autoCinemaPlatform === 'webos';
@@ -273,6 +274,7 @@
   var playbackDetailReturnToMenu = false;
   var playbackDetailResumeAction = '';
   var discussionOpen = false;
+  var discussionComposeAnchor = null;
   var discussionReturn = null;
   var discussionSession = null;
   var discussionEpoch = 0;
@@ -416,6 +418,27 @@
   var accountStatusInitialized = false;
   var accountQR = null;
   var accountLoginMethod = 'qr';
+  var accountLoginRequested = null;
+  var accountAddOrigin = '';
+  var accountReturnPage = '';
+  function accountSavedCount(data) { return window.HongguoAccountProfiles ? window.HongguoAccountProfiles.savedProfiles(data).length : 0; }
+  function accountLoginView(data) {
+    data = data || {};
+    if (data.logged_in) return false;
+    if (data.phase === 'mfa' || data.phase === 'code') return true;
+    return !data.profiles_supported || accountLoginRequested === true || (accountLoginRequested !== false && !accountSavedCount(data));
+  }
+  function returnFromAccount(startup) {
+    if (pageMode() !== 'account') return;
+    var page = startup ? startupPageSettings.page() : accountReturnPage || startupPageSettings.page();
+    var target = page !== 'account' && page !== 'player' && document.querySelector('.side-item[data-page="' + page + '"]');
+    if (!target) target = document.querySelector('.side-item[data-page="recommend"]');
+    accountLoginRequested = null; accountAddOrigin = ''; accountReturnPage = '';
+    if (target) activatePage(target);
+  }
+  function finishAccountEntry() {
+    if (accountData && accountData.logged_in && pageMode() === 'account') returnFromAccount(false);
+  }
   var pendingAccountHomeProgram = null;
   var accountBusy = false;
   var accountNotice = '';
@@ -545,9 +568,11 @@
     fullMaxAgeMs: 110 * 60 * 1000,
     onReady: function (info, target, data, signal) {
       if (typeof queuePreparedMedia3Episode === 'function') queuePreparedMedia3Episode(info, target, data, signal);
+      if (webosShell && info.prefetch_mode === "full") warmWebOSLookahead(info, target, signal);
     },
     onInvalidate: function (info) {
       if (typeof cancelMedia3EpisodeQueue === 'function') cancelMedia3EpisodeQueue(info);
+      if (typeof webosShell !== "undefined" && webosShell) cancelWebOSLookahead();
     },
     lookup: function (info, signal) {
       return getDetail(info.item, signal).then(function (detail) {
@@ -572,6 +597,7 @@
     }
   });
   var applicationInBackground = false;
+  var idlePrefetchBlockedUntil = 0;
   var playbackPreferences = { speed: 1, volume: 100, quality: '', danmaku: false, danmaku_region: 'current', danmaku_size: 100, prefetch_mode: 'full', portrait_background: 'black' };
   var episodePrefetchSettings = null;
   var recommendationDirectionSettings = null;
@@ -612,7 +638,7 @@
     // MPV now tries the same local Range/decrypt proxy as WebView/Media3.
     // The server still returns the established complete-file source when the
     // Range contract is not usable, so this remains a bounded preference.
-    return true;
+    return !(typeof webosShell !== "undefined" && webosShell && window.HongguoWebOSMSE && window.HongguoWebOSMSE.isEnabled() && playbackPreferences.webos_prefetch_count > 0 && effectiveEpisodePrefetchMode() === 'full');
   }
   var keyNames = {
     // WebView delivers DOM key codes, not Android KeyEvent constants.
@@ -658,6 +684,11 @@
     if (!node) return;
     // Keep the retry node stable while it owns focus.
     if (pager.error) {
+      // A failed first request must not leave a contradictory loading
+      // placeholder above its retry. Existing rows survive pagination errors.
+      if (!pager.loaded && pager.container && pager.container.querySelectorAll) {
+        pager.container.querySelectorAll('.list-empty').forEach(function (loading) { loading.remove(); });
+      }
       var text = node.querySelector('span');
       if (!text) { node.innerHTML = ''; text = document.createElement('span'); node.appendChild(text); }
       text.textContent = uiText('content.loadFailed', '加载失败：{error}', { error: String(pager.error) });
@@ -677,7 +708,7 @@
     } else {
       var oldRetry = node.querySelector('button');
       if (oldRetry && document.activeElement === oldRetry && pager.busy) { oldRetry.disabled = true; return; }
-      node.textContent = pager.busy ? uiText('common.loading', '正在加载…') : pager.loaded && !pager.hasMore() && pager.items.length ? uiText('content.allShown', '已显示全部') : '';
+      node.textContent = pager.busy ? uiText('common.loading', '正在加载…') : id !== 'follow-pagination' && pager.loaded && !pager.hasMore() && pager.items.length ? uiText('content.allShown', '已显示全部') : '';
     }
     node.setAttribute('aria-busy', String(pager.busy));
   }
@@ -697,7 +728,13 @@
         render(items, append, p);
       },
       metadata: metadata,
-      cursor: endpoint === '/api/v1/lists/calendar' ? calendarCursor : endpoint === '/api/v1/lists/recommend' ? function (data, old) { return { offset: Number(data.next_offset) || 0, session_id: data.session_id || old.session_id || '', feed_cell: data.feed_cell || old.feed_cell || '', feed_plan: data.feed_plan || old.feed_plan || '' }; } : endpoint === '/api/v1/follow' ? function (data) { return data.next_cursor ? { cursor: data.next_cursor } : {}; } : null,
+      recentScope: endpoint === '/api/v1/lists/recommend' ? function(params) {
+        if (!accountStatusInitialized || String(params.channel) === '45') return null;
+        var owner = accountData && accountData.logged_in && accountData.profile && accountData.profile.uid;
+        if (accountData && accountData.logged_in && !owner) return null;
+        return (owner ? 'account:' + String(owner) : 'guest') + ':' + String(params.channel || '16');
+      } : null,
+      cursor: endpoint === '/api/v1/lists/calendar' ? calendarCursor : endpoint === '/api/v1/lists/recommend' ? function (data, old) { return { offset: Number(data.next_offset) || 0, session_id: data.session_id || old.session_id || '', feed_cell: data.feed_cell || old.feed_cell || '', feed_plan: data.feed_plan || old.feed_plan || '', feed_mode: data.feed_mode || old.feed_mode || '', feed_version: data.feed_version || old.feed_version || '' }; } : endpoint === '/api/v1/follow' ? function (data) { return data.next_cursor ? { cursor: data.next_cursor } : {}; } : null,
       prefetchPages: prefetchPages,
       status: function (p) { listStatus(p, id); },
       after: queueTailCheck
@@ -735,7 +772,7 @@
   var libraryPager = createListPager('', document.getElementById('library-grid'), '.library-card', 'library-pagination', function () { renderLibrary(true); });
   var feedPager = createListPager('/api/v1/lists/recommend', null, '.hero-feed-focus', '', function (items, append) {
     if (!append) renderFeed(items);
-    else if (feedIndex < 0 && items.length) renderFeed(items);
+    else if (feedIndex < 0) renderFeed(items);
     else { feedItems = feedItems.concat(items); updateFeedCounter(); syncHomeChannel(feedItems); }
   }, null, 1);
   var discussionPager = HongguoPagination.create({
@@ -838,7 +875,7 @@
       avatar.addEventListener('error', function () { avatar.removeAttribute('src'); });
       var content = document.createElement('div'); content.className = 'discussion-copy';
       var author = document.createElement('strong'); author.textContent = item.author || uiText('content.user', '红果用户');
-      var copy = document.createElement('p'); copy.textContent = item.text;
+      var copy = document.createElement('p'); HongguoDanmakuContent.appendComment(document, copy, item.text);
       var meta = document.createElement('small'); meta.textContent = commentAge(item.created);
       var actions = document.createElement('div'); actions.className = 'discussion-actions';
       actions.appendChild(discussionAction(uiText('content.reply', '回复'), 'reply-' + item.comment_id, function () { selectDiscussionReply(item); }, 'icon-reply'));
@@ -888,7 +925,11 @@
     discussionReplyTarget = item || null;
     var target = document.getElementById('discussion-target'); target.classList.toggle('is-hidden', !item); target.textContent = item ? uiText('content.replyTo', '回复 {name}', { name: item.author || uiText('content.user', '红果用户') }) : '';
     document.getElementById('discussion-cancel-reply').classList.toggle('is-hidden', !item);
-    if (item) goFocus(document.getElementById('discussion-input'));
+    if (item) {
+      var origin = document.activeElement && document.activeElement.closest('.discussion-reply,.discussion-item');
+      if (origin) discussionComposeAnchor = origin;
+      goFocus(document.getElementById('discussion-input'));
+    }
   }
   function toggleReplies(row, button) {
     var panel = row.querySelector('.discussion-replies'); var item = row.__item;
@@ -903,7 +944,7 @@
         render: function (replies, append) {
           if (!append) list.innerHTML = '';
           if (!replies.length && !list.children.length) renderMessage(list, 'list-empty', uiText('content.noReplies', '暂无回复'));
-          replies.forEach(function (reply) { var node = document.createElement('div'); node.className = 'discussion-reply'; node.tabIndex = 0; node.dataset.focus = 'reply-row-' + reply.comment_id; var name = document.createElement('strong'); name.textContent = reply.author || uiText('content.user', '红果用户'); var text = document.createElement('p'); text.textContent = reply.text; node.appendChild(name); node.appendChild(text); node.addEventListener('focus', function () { node.scrollIntoView({ block: 'nearest' }); }); list.appendChild(node); });
+          replies.forEach(function (reply) { var node = document.createElement('div'); node.className = 'discussion-reply'; node.tabIndex = 0; node.dataset.focus = 'reply-row-' + reply.comment_id; var name = document.createElement('strong'); name.textContent = reply.author || uiText('content.user', '红果用户'); var text = document.createElement('p'); HongguoDanmakuContent.appendComment(document, text, reply.text); node.appendChild(name); node.appendChild(text); node.addEventListener('focus', function () { node.scrollIntoView({ block: 'nearest' }); }); list.appendChild(node); });
         }, status: function (p) { listStatus(p, statusNode.id); }, after: queueTailCheck });
       pager.container = list; pager.selector = '.discussion-reply'; pager.statusID = statusNode.id; row.__replyPager = pager; replyPagers.push(pager);
       pager.reset(Object.assign({}, discussionSession, { comment_id: item.comment_id }));
@@ -930,11 +971,14 @@
   function openDiscussion(button) {
     var session = playbackSnapshot();
     if (!session) { showNotice(uiText('content.commentStarted', '开始播放后可查看本集评论')); return; }
-    closePlayerOptions(false); clearTimeout(controlsTimer); discussionOpen = true; discussionReturn = button; discussionSession = session; ++discussionEpoch;
+    closePlayerOptions(false); clearTimeout(controlsTimer); discussionOpen = true; discussionComposeAnchor = null; discussionReturn = button; discussionSession = session; ++discussionEpoch;
     shell.classList.add('is-discussion-open');
     var panel = document.getElementById('discussion-panel'); panel.classList.remove('is-hidden'); panel.setAttribute('aria-hidden', 'false');
     document.getElementById('discussion-title').textContent = uiText('content.commentCount', '第{episode}集评论 · {count}', { episode: session.episode, count: 0 }).replace(/ · 0$/, '');
-    document.getElementById('discussion-input').value = discussionDrafts[draftKey(session)] || ''; document.getElementById('discussion-message').textContent = ''; selectDiscussionReply(null);
+    var input = document.getElementById('discussion-input');
+    input.setAttribute('data-i18n-placeholder', desktopShell ? 'discussion.placeholder' : 'discussion.placeholderRemote');
+    input.placeholder = desktopShell ? uiText('discussion.placeholder', '说点什么…') : uiText('discussion.placeholderRemote', '← 写评论…');
+    input.value = discussionDrafts[draftKey(session)] || ''; document.getElementById('discussion-message').textContent = ''; selectDiscussionReply(null);
     discussionPager.reset({ series_id: session.series_id, vid: session.vid });
     goFocus(document.getElementById('discussion-close'));
   }
@@ -944,16 +988,29 @@
     ++discussionEpoch; if (discussionRequest) discussionRequest.abort(); discussionRequest = null; discussionBusy = false; discussionSession = null;
     document.getElementById('discussion-input').readOnly = false; document.getElementById('discussion-send').removeAttribute('aria-busy');
     replyPagers.forEach(function (pager) { pager.cancel(); }); replyPagers = [];
-    discussionOpen = false; discussionPager.cancel(); shell.classList.remove('is-discussion-open');
+    discussionOpen = false; discussionComposeAnchor = null; discussionPager.cancel(); shell.classList.remove('is-discussion-open');
     document.getElementById('discussion-panel').classList.add('is-hidden'); document.getElementById('discussion-panel').setAttribute('aria-hidden', 'true');
-    if (restore !== false) { goFocus(discussionReturn || document.getElementById('hero-feed-focus')); scheduleControlsHide(); }
+    if (restore !== false) {
+      var target = isFocusTarget(discussionReturn) ? discussionReturn : firstVisible('#hero-feed-focus') || activeSidebar();
+      goFocus(target);
+      // A disappearing drawer must never retain DOM editor focus if the
+      // original player control vanished during a host/layout transition.
+      var active = document.activeElement;
+      if (active && active.closest && active.closest('#discussion-panel')) active.blur();
+      scheduleControlsHide();
+    }
     discussionReturn = null;
+  }
+  function newDiscussionInput(anchor) {
+    discussionComposeAnchor = anchor || null;
+    selectDiscussionReply(null);
+    return document.getElementById('discussion-input');
   }
   function moveDiscussion(current, direction) {
     var input = document.getElementById('discussion-input'); var close = document.getElementById('discussion-close');
     var rows = focusables('.discussion-item,.discussion-reply');
-    if (current.id === 'discussion-close') return direction === 'down' ? rows[0] || firstVisible('#discussion-pagination .list-retry') || input : null;
-    if (current === input) return direction === 'up' ? rows[rows.length - 1] || close : direction === 'down' ? document.getElementById('discussion-send') : null;
+    if (current.id === 'discussion-close') return direction === 'down' ? rows[0] || firstVisible('#discussion-pagination .list-retry') || input : direction === 'left' || direction === 'up' ? newDiscussionInput(null) : null;
+    if (current === input) return direction === 'up' ? rows.indexOf(discussionComposeAnchor) >= 0 ? discussionComposeAnchor : rows[0] || close : direction === 'down' ? document.getElementById('discussion-send') : null;
     if (current.closest('.discussion-compose-actions')) {
       var composeActions = focusables('.discussion-compose-actions .discussion-action');
       return direction === 'up' ? input : direction === 'left' || direction === 'right' ? composeActions[composeActions.indexOf(current) + (direction === 'right' ? 1 : -1)] || null : null;
@@ -963,10 +1020,12 @@
     var row = current.closest('.discussion-reply') || root;
     if (!row) return input;
     if (direction === 'left' || direction === 'right') {
-      if (current === row) return direction === 'right' && root ? root.querySelector('.discussion-like') : close;
+      // Comments are an unbounded paginated list. Left enters the always
+      // visible new-comment composer without needing to reach its final page.
+      if (current === row) return direction === 'left' ? newDiscussionInput(row) : root ? root.querySelector('.discussion-like') : null;
       var actions = focusables('.discussion-like,.discussion-actions .discussion-action').filter(function (node) { return node.closest('.discussion-item') === root; });
       actions.sort(function (a, b) { return a.classList.contains('discussion-like') ? -1 : b.classList.contains('discussion-like') ? 1 : 0; });
-      return actions[actions.indexOf(current) + (direction === 'right' ? 1 : -1)] || (direction === 'left' ? row : null);
+      return actions[actions.indexOf(current) + (direction === 'right' ? 1 : -1)] || (direction === 'left' ? row : newDiscussionInput(row));
     }
     if (direction === 'up' && current !== row) return row;
     var index = rows.indexOf(row); var next = rows[index + (direction === 'down' ? 1 : -1)];
@@ -978,14 +1037,14 @@
     if (direction === 'up') return close;
     if (pager.error) return firstVisible('#' + pager.statusID + ' .list-retry') || input;
     if (pager.hasMore()) { loadDiscussionTail(pager, row, current); return null; }
-    return input;
+    return newDiscussionInput(row);
   }
   function loadDiscussionTail(pager, row, anchor) {
     var epoch = discussionEpoch; var generation = pager.generation;
     pager.load().then(function () {
       if (epoch !== discussionEpoch || generation !== pager.generation || document.activeElement !== anchor) return;
       if (pager.error) { goFocus(firstVisible('#' + pager.statusID + ' .list-retry')); return; }
-      var rows = focusables('.discussion-item,.discussion-reply'); goFocus(rows[rows.indexOf(row) + 1] || document.getElementById('discussion-input'));
+      var rows = focusables('.discussion-item,.discussion-reply'); goFocus(rows[rows.indexOf(row) + 1] || newDiscussionInput(row));
     });
   }
   function normalizeDanmakuRegion(value) {
@@ -1326,6 +1385,41 @@
     }
   }
 
+  function revealAccountFocus(element) {
+    if (!element || !element.closest('#account-page')) return;
+    var page = accountPage;
+    // At the logical first/last controls reveal the full heading/footer as
+    // well as the focus ring, not only the button's rectangular bounds.
+    var first = firstVisible('#account-logout') || firstVisible('#account-method-qr') || firstVisible('#account-method-phone') || firstVisible('#account-profiles .account-profile-switch') || firstVisible('#account-add-profile');
+    if (element === first && page.scrollTop) {
+      var r = element.getBoundingClientRect(), v = page.getBoundingClientRect();
+      if (r.bottom + page.scrollTop <= v.top + page.clientHeight - 6) page.scrollTop = 0;
+    }
+    if (element.id === 'account-add-profile' || element.id === 'account-use-guest' || element.id === 'account-login-back') page.scrollTop = Math.max(0, page.scrollHeight - page.clientHeight);
+    revealSidebarFocus(element);
+  }
+
+  function revealMediaPosterFocus(element) {
+    if (!element || !element.classList || !['catalog-card', 'search-result-card', 'new-card', 'library-card', 'end-recommendation-card', 'follow-card', 'related-card', 'actor-work-card'].some(function (name) { return element.classList.contains(name); })) return;
+    var node = element.parentElement, inset = 10;
+    while (node) {
+      var style = window.getComputedStyle(node), bounds = node.getBoundingClientRect(), rect = element.getBoundingClientRect();
+      if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+        var top = bounds.top + (node.clientTop || 0) + inset;
+        var bottom = top + node.clientHeight - inset * 2;
+        if (rect.top < top || rect.height > bottom - top) node.scrollTop = Math.max(0, node.scrollTop + rect.top - top);
+        else if (rect.bottom > bottom) node.scrollTop += rect.bottom - bottom;
+      }
+      if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && node.scrollWidth > node.clientWidth) {
+        var left = bounds.left + (node.clientLeft || 0) + inset;
+        var right = left + node.clientWidth - inset * 2;
+        if (rect.left < left) node.scrollLeft = Math.max(0, node.scrollLeft + rect.left - left);
+        else if (rect.right > right) node.scrollLeft += rect.right - right;
+      }
+      node = node.parentElement;
+    }
+  }
+
   function zoneOf(element) {
     if (!element) return '';
     if (element.closest && element.closest('.mini-player-overlay')) return 'miniPlayer';
@@ -1457,6 +1551,7 @@
     }
     element.focus();
     markFocus(element);
+    revealMediaPosterFocus(element);
     if (zoneOf(element) === 'sidebar') revealSidebarFocus(element);
     else if (element.classList.contains('watch-stat-action')) {
       var preferencePanel = element.hasAttribute('data-stat-kind') && element.closest('.watch-stat-preferences');
@@ -1473,6 +1568,12 @@
       // Reveal only clipped focus targets. Aligning a whole card to the bottom
       // scrolls even visible controls and can push the page heading offscreen.
       revealSidebarFocus(element);
+      if (pageMode() === 'account') {
+        // WebView can apply its default focus scrolling after focus() returns.
+        // Recheck the same focused control next frame; never pull back a new focus.
+        revealAccountFocus(element);
+        requestAnimationFrame(function () { if (pageMode() === 'account' && remoteFocusTarget() === element) revealAccountFocus(element); });
+      }
       if (pageMode() === 'settings' && typeof settingsNavigation !== 'undefined' && settingsNavigation) settingsNavigation.revealEdge(element);
     }
     if (accountCountryModalOpen && element.classList.contains('account-country-item')) {
@@ -1500,7 +1601,7 @@
     var remembered = lastPageFocus[pageMode()];
     if (isFocusTarget(remembered)) return remembered;
     if (pageMode() === 'search') return searchInput || document.querySelector('.search-submit');
-    if (pageMode() === 'account') return firstVisible('#account-method-qr[aria-pressed="true"]') || firstVisible('#account-method-phone') || firstVisible('.account-input') || firstVisible('.account-action');
+    if (pageMode() === 'account') return firstVisible('#account-profiles .account-profile-switch') || firstVisible('#account-logout') || firstVisible('#account-add-profile') || firstVisible('#account-qr-refresh') || firstVisible('#account-method-phone') || firstVisible('#account-page .account-input') || firstVisible('#account-page .account-action');
     if (pageMode() === 'settings') return firstVisible('.announcement-action') || firstVisible('#playback-repair-toggle') || selectedSidebarDisplay() || selectedLocale() || firstVisible('.recommendation-direction-action[aria-pressed="true"]') || firstVisible('.recommendation-direction-action') || firstVisible('.auto-cinema-action') || firstVisible('.webos-audio-action') || firstVisible('.portrait-background-action[aria-pressed="true"]') || firstVisible('.portrait-background-action') || firstVisible('.danmaku-region-action[aria-pressed="true"]') || firstVisible('.danmaku-region-action') || firstVisible('.episode-prefetch-action[aria-pressed="true"]') || firstVisible('.episode-prefetch-action') || selectedStandardPlayback() || firstVisible('.playback-mode-action[aria-pressed="true"]') || firstVisible('.playback-mode-action') || firstVisible('.windows-playback-action[aria-pressed="true"]') || firstVisible('.windows-playback-action') || firstVisible('.desktop-mini-titlebar-action') || firstVisible('.app-update-action') || activeSidebar();
     if (pageMode() === 'support') return firstVisible('.support-card');
     if (pageMode() === 'apps') return firstVisible('.recommended-app-action') || activeSidebar();
@@ -1571,6 +1672,19 @@
   function firstRankTab() { return firstVisible('.rank-tab'); }
   function firstRankView() { return firstVisible('.rank-view-tab'); }
   function firstRadarViewTab() { return firstVisible('.radar-view-tab'); }
+  // Extremely narrow or older WebViews can still overflow a compact table.
+  // Pan in place, preserving the selected row; Left at the start exits normally.
+  function panRadarTable(row, direction) {
+    var table = row && row.closest && row.closest('.radar-table');
+    if (!table) return false;
+    var max = Math.max(0, table.scrollWidth - table.clientWidth);
+    var before = Math.max(0, table.scrollLeft || 0);
+    var step = Math.max(100, Math.floor(table.clientWidth * .6));
+    var next = Math.max(0, Math.min(max, before + (direction === 'right' ? step : -step)));
+    if (Math.abs(next - before) < 1) return false;
+    table.scrollLeft = next;
+    return true;
+  }
   function firstRadarOfficialTab() { return firstVisible('.radar-filter[data-radar-official]'); }
   function firstRadarGrowthMetric() { return firstVisible('.radar-filter[data-radar-metric]'); }
   function firstRadarGrowthType() { return firstVisible('.radar-filter[data-radar-type]'); }
@@ -1962,7 +2076,15 @@
     }
     if (zone === 'listRetry') {
       var pager = current.__pager;
-      if (direction === 'up') { var cards = focusables(pager.selector); return cards[cards.length - 1] || firstContentFocus(); }
+      if (direction === 'up') {
+        var cards = focusables(pager.selector);
+        if (cards.length) return cards[cards.length - 1];
+        if (pager.statusID === 'new-pagination') return firstVisible('.new-filter.is-active') || firstNewFilter() || firstVisible('.new-tab.is-active');
+        if (pager.statusID === 'calendar-pagination') return firstCalendarDay() || firstVisible('.new-tab.is-active');
+        if (pager.statusID === 'new-reservation-pagination') return firstVisible('.new-tab.is-active');
+        var retryParent = firstContentFocus();
+        return retryParent === current ? activeSidebar() : retryParent;
+      }
       if (direction === 'left') return activeSidebar();
       return null;
     }
@@ -2209,6 +2331,16 @@
       return null;
     }
     if (zone === 'accountInputs' || zone === 'accountActions') {
+      var profileSelector = '#account-profiles .account-action';
+      if (current.closest('#account-profiles')) {
+        var nextProfile = moveGrid(profileSelector, current, direction);
+        if (nextProfile) return nextProfile;
+        if (direction === 'up') return firstVisible('#account-logout') || activeSidebar();
+        if (direction === 'right') return firstVisible('#account-sync') || firstVisible('#account-import-history');
+        return direction === 'left' ? activeSidebar() : null;
+      }
+      var firstProfileTarget = firstVisible(profileSelector);
+      if (direction === 'down' && current.id === 'account-logout' && firstProfileTarget) return firstProfileTarget;
       var qrSelected = accountLoginMethod === 'qr' && accountData && accountData.qr_login_available;
       if (current.id === 'account-method-phone' || current.id === 'account-method-qr') {
         if (direction === 'left') return current.id === 'account-method-phone' ? document.getElementById('account-method-qr') : activeSidebar();
@@ -2220,12 +2352,12 @@
         if (direction === 'up') return document.getElementById('account-method-qr');
         if (direction === 'left') return current.id === 'account-qr-cancel' ? document.getElementById('account-qr-refresh') : activeSidebar();
         if (direction === 'right') return current.id === 'account-qr-refresh' ? document.getElementById('account-qr-cancel') : firstVisible('#account-sync');
-        return null;
+        return direction === 'down' ? firstProfileTarget : null;
       }
       if (direction === 'up' && (current.id === 'account-phone' || current.id === 'account-country')) return firstVisible('#account-method-phone') || activeSidebar();
       if (current.id === 'account-sms-qr') return direction === 'down' ? firstVisible('#account-verify') || firstVisible('#account-cancel') : direction === 'left' || direction === 'up' ? activeSidebar() : null;
       if (accountData && accountData.phase === 'mfa' && direction === 'up' && (current.id === 'account-verify' || current.id === 'account-cancel')) return firstVisible('#account-sms-qr') || activeSidebar();
-      var leftSelector = '#account-login-methods .account-action, #account-qr-panel .account-action, #account-login-form .account-input, #account-login-form .account-action, #account-mfa .account-action, #account-profile .account-action';
+      var leftSelector = '#account-profiles .account-action, #account-login-methods .account-action, #account-qr-panel .account-action, #account-login-form .account-input, #account-login-form .account-action, #account-mfa .account-action, #account-profile .account-action, #account-login-back';
       if (current.id === 'account-sync' || current.id === 'account-import-history') {
         if (direction === 'left') return focusables(leftSelector).indexOf(accountLeftFocus) >= 0 ? accountLeftFocus : firstVisible(leftSelector) || activeSidebar();
         if (direction === 'down') return current.id === 'account-sync' ? firstVisible('#account-import-history') : null;
@@ -2264,21 +2396,20 @@
       return null;
     }
     if (zone === 'rankViews') {
-      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : rankView === 'official' ? firstVisible('.rank-tab.is-active') || firstRankTab() : null);
+      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : rankView === 'official' ? firstVisible('.rank-tab.is-active') || firstRankTab() : firstVisible('#radar-refresh'));
       if (direction === 'up') return activeSidebar();
       if (direction === 'down') return rankView === 'radar' ? firstRadarViewTab() : (firstVisible('.rank-subtab.is-active') || firstRankSubtab() || firstRankFilterToggle() || firstRankRow());
       return null;
     }
     if (zone === 'radarViewTabs') {
-      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
-      if (direction === 'up') return firstRankView();
+      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : firstVisible('#radar-refresh'));
+      if (direction === 'up') return firstVisible('.rank-view-tab.is-active') || firstRankView();
       if (direction === 'down') return radarView === 'growth' ? firstRadarGrowthMetric() : firstRadarOfficialTab();
       return null;
     }
     if (zone === 'radarRefresh') {
-      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
-      if (direction === 'up') return firstRankView();
-      if (direction === 'down') return firstRadarOfficialTab();
+      if (direction === 'left' || direction === 'down') return firstVisible('.radar-view-tab.is-active') || firstRadarViewTab();
+      if (direction === 'up') return firstVisible('.rank-view-tab.is-active') || firstRankView();
       return null;
     }
     if (zone === 'radarOfficialTabs') {
@@ -2302,13 +2433,19 @@
     if (zone === 'radarOfficialItems') {
       if (direction === 'up') return moveGrid('.radar-official-row', current, direction) || firstRadarOfficialTab();
       if (direction === 'down') return moveGrid('.radar-official-row', current, direction) || current;
-      if (direction === 'left') return firstRadarOfficialTab() || activeSidebar();
+      if (direction === 'right' || direction === 'left') {
+        if (!desktopShell && panRadarTable(current, direction)) return current;
+        if (direction === 'left') return firstRadarOfficialTab() || activeSidebar();
+      }
       return null;
     }
     if (zone === 'radarGrowthItems') {
       if (direction === 'up') return moveGrid('.radar-growth-row', current, direction) || firstRadarGrowthType() || firstRadarGrowthMetric();
       if (direction === 'down') return moveGrid('.radar-growth-row', current, direction) || current;
-      if (direction === 'left') return firstRadarGrowthType() || firstRadarGrowthMetric() || activeSidebar();
+      if (direction === 'right' || direction === 'left') {
+        if (!desktopShell && panRadarTable(current, direction)) return current;
+        if (direction === 'left') return firstRadarGrowthType() || firstRadarGrowthMetric() || activeSidebar();
+      }
       return null;
     }
     if (zone === 'rankFilters') {
@@ -2333,13 +2470,21 @@
     if (zone === 'newTabs') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : firstNewFilter());
       if (direction === 'up') return activeSidebar();
-      if (direction === 'down') return firstNewFilter() || (newMode === 'calendar' ? firstCalendarDay() : newMode === 'reservation' ? firstNewReservationRow() : firstNewCard());
+      if (direction === 'down') return firstNewFilter() || (newMode === 'calendar'
+        ? firstCalendarDay() || firstCalendarRow() || firstVisible('#calendar-pagination .list-retry')
+        : newMode === 'reservation'
+          ? firstNewReservationRow() || firstVisible('#new-reservation-pagination .list-retry')
+          : firstNewCard() || firstVisible('#new-pagination .list-retry'));
       return null;
     }
     if (zone === 'newFilters') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? firstVisible('.new-tab.is-active') : null);
       if (direction === 'up') return firstNewTab();
-      if (direction === 'down') return newMode === 'calendar' ? firstCalendarDay() : newMode === 'reservation' ? firstNewReservationRow() : firstNewCard();
+      if (direction === 'down') return newMode === 'calendar'
+        ? firstCalendarDay() || firstCalendarRow() || firstVisible('#calendar-pagination .list-retry')
+        : newMode === 'reservation'
+          ? firstNewReservationRow() || firstVisible('#new-reservation-pagination .list-retry')
+          : firstNewCard() || firstVisible('#new-pagination .list-retry');
       return null;
     }
     if (zone === 'newItems') {
@@ -2351,7 +2496,7 @@
     if (zone === 'calendarDays') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
       if (direction === 'up') return firstNewTab();
-      if (direction === 'down') return firstCalendarRow();
+      if (direction === 'down') return firstCalendarRow() || firstVisible('#calendar-pagination .list-retry');
       return null;
     }
     if (zone === 'calendarItems') {
@@ -2479,6 +2624,7 @@
   }
 
   function normalizedKey(event) {
+    if (typeof webosShell !== "undefined" && webosShell && (event.keyCode || event.which) === 461) return "Escape";
     var key = event.key || event.keyIdentifier;
     var aliases = { Left: 'ArrowLeft', Up: 'ArrowUp', Right: 'ArrowRight', Down: 'ArrowDown',
       Return: 'Enter', Esc: 'Escape', Spacebar: ' ', GoBack: 'Escape', BrowserBack: 'Escape',
@@ -2507,6 +2653,34 @@
       event.preventDefault(); event.stopPropagation(); return;
     }
     var current = event.remoteNavigation ? remoteFocusTarget() || document.activeElement : document.activeElement;
+    // A comment editor is both a native text field and a focus-graph node.
+    // Handle its escape routes before the generic desktop editor early return.
+    // Do not intercept IME confirmation, caret movement or text deletion.
+    if (discussionOpen && current && current.id === 'discussion-input') {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (typeof desktopShell !== 'undefined' && desktopShell) {
+        if (key === 'Escape') handleBack();
+        else if ((key === 'ArrowUp' || key === 'ArrowDown') &&
+            !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          goFocus(moveFrom(current, key === 'ArrowUp' ? 'up' : 'down'));
+        } else if (key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          if (!event.repeat) sendDiscussion();
+        } else if (key !== 'Tab') return;
+        if (key !== 'Tab') {
+          event.preventDefault(); event.stopPropagation(); return;
+        }
+      }
+    }
+    // Tab must stay within the visible comment modal, including its composer.
+    // A confirmation modal (for example delete) retains its own key handling.
+    if (typeof desktopShell !== 'undefined' && desktopShell && discussionOpen && !confirmOpen && key === 'Tab') {
+      var discussionTargets = focusables().filter(function (node) { return !!node.closest('#discussion-panel'); });
+      var discussionIndex = discussionTargets.indexOf(current);
+      var nextDiscussionIndex = discussionIndex < 0 ? (event.shiftKey ? discussionTargets.length - 1 : 0) :
+        (discussionIndex + (event.shiftKey ? -1 : 1) + discussionTargets.length) % discussionTargets.length;
+      if (discussionTargets.length) goFocus(discussionTargets[nextDiscussionIndex]);
+      event.preventDefault(); event.stopPropagation(); return;
+    }
     if (typeof desktopShell !== 'undefined' && desktopShell && window.HongguoDesktopUI.editing(current)) {
       if (event.isComposing || event.keyCode === 229) return;
       if (current.id === 'search-input') {
@@ -2594,7 +2768,7 @@
       return;
     }
     if (key === 'Escape' || key === 'Backspace') {
-      if (handleBack()) {
+      if (handleBack() || (webosShell && key === 'Escape' && window.HongguoWebOS.exitApp && (window.HongguoWebOS.exitApp(), true))) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -2677,9 +2851,10 @@
       return true;
     }
 
-    // Keep the video area focused while playFeedItem cancels the old request,
-    // resolves the new episode, and restores the existing transition/loading UI.
-    playFeedItem(feedIndex, target, 0);
+    // The D-pad may advance an acknowledged native successor directly. All
+    // other selections keep the existing fallback/transition path.
+    if (!(step === 1 && typeof tryManualQueuedMedia3Episode === 'function' &&
+        tryManualQueuedMedia3Episode(feedIndex, target, 0))) playFeedItem(feedIndex, target, 0);
     goFocus(document.getElementById('hero-feed-focus'));
     return true;
   }
@@ -3004,7 +3179,7 @@
   }
   function beginPrefetchedEpisodeHint(item, episode, generation, startedAt, sourceGeneration) {
     clearPrefetchedEpisodeHint();
-    if (webosShell || !item || !(episode > 0) || typeof episodePrefetch.readyFor !== 'function' ||
+    if (!item || !(episode > 0) || typeof episodePrefetch.readyFor !== 'function' ||
         typeof effectiveEpisodePrefetchMode !== 'function' || effectiveEpisodePrefetchMode() !== 'full') return;
     var cached = episodePrefetch.peek();
     if (!cached || !cached.info || !cached.target || cached.info.generation !== sourceGeneration) return;
@@ -3014,8 +3189,11 @@
       mode: typeof rangePlaybackEnabled === 'function' && rangePlaybackEnabled() ? 'range' : '',
       codec_mode: typeof playbackCodecMode === 'function' ? playbackCodecMode() : 'default', content_type: typeof playbackContentType === 'function' ? playbackContentType(item) : '' };
     if (!episodePrefetch.readyFor(target)) return;
+    // C4 cached transitions: hide a transient spinner for the first 1.5s.
+    // Other platforms retain the existing 800ms text / 3s spinner policy.
+    var quietAfter = webosShell ? 1500 : 800, spinnerAfter = webosShell ? 1500 : 3000;
     var hint = { series_id: item.series_id, episode: episode, generation: generation, owner: accountEpoch,
-      started_at: startedAt, revealed: Date.now() - startedAt >= 800, timer: null };
+      started_at: startedAt, revealed: Date.now() - startedAt >= quietAfter, timer: null };
     prefetchedEpisodeHint = hint;
     var hero = document.getElementById('hero');
     function updateHint() {
@@ -3024,17 +3202,17 @@
         clearPrefetchedEpisodeHint(); return;
       }
       var elapsed = Math.max(0, Date.now() - hint.started_at);
-      hint.revealed = elapsed >= 800;
+      hint.revealed = elapsed >= quietAfter;
       hero.classList.toggle('is-prefetched-episode-quiet', !hint.revealed);
-      hero.classList.toggle('is-prefetched-episode-text-only', elapsed < 3000);
+      hero.classList.toggle('is-prefetched-episode-text-only', elapsed < spinnerAfter);
       if (hint.revealed) {
         // Keep the original switch deadline through natural continuation.
         // Show the target episode first, and a spinner only after 3 seconds.
         hero.classList.add('is-range-transition-loading');
         setPlayerStatus(episodeLoadingText(hint.episode));
       }
-      if (prefetchedEpisodeHint === hint && elapsed < 3000) {
-        hint.timer = setTimeout(updateHint, (hint.revealed ? 3000 : 800) - elapsed);
+      if (prefetchedEpisodeHint === hint && elapsed < spinnerAfter) {
+        hint.timer = setTimeout(updateHint, (hint.revealed ? spinnerAfter : quietAfter) - elapsed);
       }
     }
     updateHint();
@@ -3162,6 +3340,7 @@
     } catch (error) { showNotice(uiText('ui.playbackSettingsSaveFailed', '播放设置未保存')); return false; }
   }
   function restorePlaybackPreferences() {
+    if (typeof webosShell !== "undefined" && webosShell) { playbackPreferences.webos_prefetch_count = 2; playbackPreferences.webos_episode_badge = "bottom-left"; playbackPreferences.webos_badge_background = false; }
     try {
       var value = androidShell && window.HongguoTVPreferences ? window.HongguoTVPreferences.read() : localStorage.getItem('hongguo-tv-playback');
       var saved = JSON.parse(value || '{}');
@@ -3169,6 +3348,12 @@
       if (Number.isFinite(saved.volume) && saved.volume >= 0 && saved.volume <= 100) playbackPreferences.volume = saved.volume;
       if (/^[1-9][0-9]{2,3}P$/.test(saved.quality || '')) playbackPreferences.quality = saved.quality;
       playbackPreferences.prefetch_mode = HongguoEpisodePrefetchSettings.normalize(saved.prefetch_mode);
+      if (typeof webosShell !== "undefined" && webosShell) {
+        playbackPreferences.webos_prefetch_count = [0,1,2,3].indexOf(saved.webos_prefetch_count) >= 0 ? saved.webos_prefetch_count : 2;
+        if (saved.webos_prefetch_count == null) playbackPreferences.prefetch_mode = 'full';
+        playbackPreferences.webos_episode_badge = ['off','top-left','top-right','bottom-left','bottom-right'].indexOf(saved.webos_episode_badge) >= 0 ? saved.webos_episode_badge : 'bottom-left';
+        playbackPreferences.webos_badge_background = saved.webos_badge_background === true;
+      }
       playbackPreferences.portrait_background = saved.portrait_background === 'blur' ? 'blur' : 'black';
       playbackPreferences.danmaku_region = normalizeDanmakuRegion(saved.danmaku_region);
       playbackPreferences.danmaku_size = normalizeDanmakuSize(saved.danmaku_size);
@@ -3502,7 +3687,7 @@
       if (playbackRequest) playbackRequest.position = position;
       bindPlaybackPresentation(playback, data.path);
       video.src = data.path; stageNativePlaybackStartPosition(position); video.load();
-      if (video.setSourceCodec) video.setSourceCodec(data.video_codec);
+      if (video.setSourceCodec) video.setSourceCodec(data.video_codec, data.video_width, data.video_height);
       updatePlaybackControls(); closePlayerOptions();
       setPlayerStatus(episodeLoadingText(playback.episode));
       if (previous.playing && !applicationHidden() && !applicationInBackground) playMedia(video).catch(function () { setPlayerStatus(''); revealControls(); });
@@ -3764,8 +3949,11 @@
     else if (detailModalOpen) closeDetail();
     else if (discussionOpen) closeDiscussion();
     else if (pageMode() === 'history' && typeof watchStatisticsView !== 'undefined' && watchStatisticsView && watchStatisticsView.isOpen()) closeWatchStatistics();
+    else if (pageMode() === 'account' && accountBusy) return true;
+    else if (pageMode() === 'account' && accountLoginView(accountData) && accountData && accountData.profiles_supported) { cancelAccountLogin(); }
     else if (pageMode() === 'account' && accountQR && accountQR.snapshot().active) { cancelAccountQR(true); }
     else if (pageMode() === 'account' && accountData && accountData.phase === 'mfa') { cancelAccountVerification(true); }
+    else if (pageMode() === 'account') { returnFromAccount(false); }
     else if (shell.classList.contains('is-cinema')) {
       exitCinema(false);
       revealControls();
@@ -3823,8 +4011,21 @@
     if (preparing) setPlayerStatus(uiText('ui.playbackPausedRetry', '视频准备已暂停，请重试'), true);
     clearTimeout(controlsTimer);
   }
+  function trimIdlePlaybackMemory() {
+    // An already claimed handoff was removed from the speculative slot.
+    // Keep its playback and the user's history/settings untouched.
+    idlePrefetchBlockedUntil = Date.now() + 30000;
+    episodePrefetch.cancelPending();
+  }
   function resumeFromBackground() {
+    var wasBackground = applicationInBackground;
     applicationInBackground = false;
+    // A resumed idle account-management page is not the configured startup page.
+    // Preserve an explicit, ongoing verification flow and all playback pages.
+    if (wasBackground && pageMode() === 'account' && !accountBusy && !confirmOpen && !(accountData && (accountData.phase === 'code' || accountData.phase === 'mfa'))) {
+      if (accountAddOrigin && accountData && !accountData.logged_in) cancelAccountLogin().then(function (ok) { if (ok && pageMode() === 'account') returnFromAccount(true); });
+      else returnFromAccount(true);
+    }
     if (typeof syncPhoneSearch === 'function') syncPhoneSearch();
     updatePlaybackControls();
     resumePendingContinuation(activePlayback);
@@ -3871,7 +4072,7 @@
     pendingAccountHomeProgram = null;
     startPlayer({ series_id: program.series_id, title: program.title, intro: '', cover: '' }, null, { cardLaunch: !!program.cardLaunch });
   }
-  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); else if (current && current.id === 'ai-search-input') goFocus(document.getElementById('ai-search-submit')); }, openHomeProgram: openHomeProgram };
+  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, trimIdlePlaybackMemory: trimIdlePlaybackMemory, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); else if (current && current.id === 'ai-search-input') goFocus(document.getElementById('ai-search-submit')); }, openHomeProgram: openHomeProgram };
 
   function miniPlayerState() {
     var video = document.getElementById('hero-video');
@@ -3919,6 +4120,7 @@
     window.HongguoTV.miniPlayerChanged = function (enabled, cinema) {
       if (enabled) { cancelPendingAutoCinema(); closePlaybackMenuHint(); }
       else if (isPlaybackPage()) { setCinema(!!cinema); revealControls(); }
+      if (typeof refreshDesktopPlaybackAwake === 'function') refreshDesktopPlaybackAwake();
     };
   }
 
@@ -3972,7 +4174,7 @@
     var button = document.querySelector('.round-action[data-action="follow"]');
     if (!button) return;
     var active = followIsActive(featuredItem);
-    var ended = followState(featuredItem) === 'ended';
+    var ended = followState(featuredItem) === 'ended' && !active;
     var wasFocused = document.activeElement === button;
     // A completed drama has no future episodes to follow. Hide the action
     // entirely so it does not consume space or remain in the TV focus chain.
@@ -4089,17 +4291,21 @@
     if (!accountData || !accountData.logged_in) { showNotice(uiText('ui.loginSimple', '请先到“我的”登录红果账号')); return; }
     if (followState(item) === 'ended' && !followIsActive(item)) { showNotice(uiText('ui.followEnded', '这部剧已经完结，不能新增追更')); return; }
     var enabled = button.getAttribute('aria-pressed') !== 'true';
+    var owner = accountEpoch;
     button.disabled = true; button.setAttribute('aria-busy', 'true');
-    fetchData('/api/v1/follow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ series_id: item.series_id, enabled: enabled }) }).then(function () {
+    fetchData('/api/v1/follow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ series_id: item.series_id, enabled: enabled }) }).then(function (result) {
+      if (owner !== accountEpoch) return;
+      if (!result || result.confirmed !== true) throw new Error(uiText('ui.followUnconfirmed', '追更状态尚未确认，请稍后核对'));
+      item.following_update = enabled; item.followed = enabled;
       if (featuredItem && featuredItem.series_id === item.series_id) { featuredItem.following_update = enabled; featuredItem.followed = enabled; updateSavedButtons(); }
       if (currentDetail && currentDetail.series_id === item.series_id) {
         currentDetail.following_update = enabled;
-        currentDetail.followed = enabled;
+        currentDetail.followed = enabled; currentDetail.__followChanged = true;
         updateDetailActions();
       }
       followPager.loaded = false; if (pageMode() === 'follows' && followView === 'follow') followPager.reset({});
       showNotice(enabled ? uiText('ui.followAdded', '已加入追更') : uiText('ui.followRemoved', '已取消追更'));
-    }).catch(function (error) { showNotice(uiText('ui.followFailed', '追更操作未完成：{error}', { error: localizedError(error, 'common.operationFailed', '操作未完成，请重试。') })); }).then(function () { button.disabled = false; button.removeAttribute('aria-busy'); });
+    }).catch(function (error) { if (owner !== accountEpoch) return; showNotice(uiText('ui.followFailed', '追更操作未完成：{error}', { error: localizedError(error, 'common.operationFailed', '操作未完成，请重试。') })); }).then(function () { button.disabled = false; button.removeAttribute('aria-busy'); });
   }
   function libraryFinished(entry) {
     var total = Number(entry.drama && entry.drama.episode_count) || 0;
@@ -4253,7 +4459,9 @@
     document.getElementById('library-clear').disabled = !entries.length;
     document.getElementById('library-empty').classList.toggle('is-hidden', entries.length > 0);
     document.getElementById('library-empty-title').textContent = libraryError ? uiText('ui.libraryReadFailed', '读取本机记录失败') : !libraryLoaded ? uiText('ui.readingLocalLibrary', '正在读取本机记录…') : kind === 'history' ? filter === 'finished' ? uiText('ui.noFinished', '还没有已看完的短剧') : filter === 'unfinished' ? uiText('ui.noUnfinished', '没有未看完的短剧') : uiText('ui.noHistory', '还没有观看记录') : uiText('ui.noLibraryItems', '还没有{label}的短剧', { label: label });
-    document.getElementById('library-empty-copy').textContent = libraryError || (kind === 'history' ? filter === 'finished' ? uiText('ui.libraryFinishedHint', '看到最后一集的短剧会显示在这里') : filter === 'unfinished' ? uiText('ui.libraryUnfinishedHint', '可以切换到“全部”查看观看记录') : uiText('ui.libraryStartHint', '开始播放后，会自动保存集数和进度') : uiText('ui.libraryActionHint', '在播放页点{label}，以后可从这里继续观看', { label: label }));
+    var emptyCopy = document.getElementById('library-empty-copy');
+    emptyCopy.textContent = libraryError || '';
+    emptyCopy.classList.toggle('is-hidden', !libraryError);
     if (currentTile && !document.contains(current)) {
       var cards = focusables('.library-card');
       goFocus(cards[Math.min(priorIndex, cards.length - 1)] || firstVisible('.history-filter.is-active') || firstVisible('[data-action="library-discover"]'));
@@ -4267,8 +4475,11 @@
     confirmOperation = null;
     document.getElementById('confirm-modal').classList.add('is-hidden');
     document.getElementById('confirm-modal').setAttribute('aria-hidden', 'true');
-    document.getElementById('confirm-accept').classList.remove('confirm-reserve');
-    document.getElementById('confirm-accept').classList.add('confirm-danger');
+    var accept = document.getElementById('confirm-accept');
+    accept.disabled = false;
+    accept.setAttribute('aria-busy', 'false');
+    accept.classList.remove('confirm-reserve');
+    accept.classList.add('confirm-danger');
     setActionButton(document.getElementById('confirm-cancel'), uiText('common.cancel', '取消'), 'icon-close', 'common.cancel');
     var target = confirmReturnFocus;
     confirmReturnFocus = null;
@@ -4324,6 +4535,7 @@
       notificationPopupQueue = [];
       if (typeof notificationHidePopup === 'function') notificationHidePopup();
       recommendationSession = null;
+      if (feedPager.clearSavedCursors) feedPager.clearSavedCursors();
       if (engagement) engagement.resetAccount();
       episodePrefetch.cancel();
       var interruptedPlayback = playbackInfoRequest || playbackPrefetchHandoff || activePlayback && document.getElementById('hero').classList.contains('is-preparing-video');
@@ -4366,7 +4578,7 @@
       libraryQueue.catch(function () {}).then(loadLibrary);
     }
     renderAccount();
-    if (pageMode() === 'account' && accountQR && accountLoginMethod === 'qr' && accountQR.snapshot().state === 'idle') startAccountQR();
+    if (pageMode() === 'account' && accountQR && accountLoginRequested !== true && accountLoginView(data) && data.phase !== 'mfa' && data.phase !== 'code' && accountLoginMethod === 'qr' && accountQR.snapshot().state === 'idle') startAccountQR();
     if (!wasInitialized) startPendingAccountHomeProgram();
   }
   function renderAccountProfile(data) {
@@ -4400,12 +4612,15 @@
     var data = accountData || { phase: 'phone', logged_in: false, sync: { state: 'local' } };
     if (accountKeypadOpen() && (data.logged_in || data.phase !== accountKeypadPhase || accountBusy)) numericKeypad.close('context');
     var logged = !!data.logged_in;
+    var loginView = accountLoginView(data);
+    accountPage.classList.toggle('is-account-manager', !loginView);
+    accountPage.classList.toggle('is-account-guest', !logged);
     var mfa = !logged && data.phase === 'mfa';
     var canSubmitAppCode = !!data.app_code_available;
     var codePhase = data.phase === 'code' || canSubmitAppCode;
     var verification = smsVerification ? smsVerification.snapshot() : { state: 'idle', remaining: 0 };
     var mfaExpired = mfa && (verification.state === 'expired' || data.mfa_expires_at && Date.now() >= data.mfa_expires_at);
-    document.getElementById('account-login-form').classList.toggle('is-hidden', logged || mfa);
+    document.getElementById('account-login-form').classList.toggle('is-hidden', logged || mfa || !loginView);
     document.getElementById('account-profile').classList.toggle('is-hidden', !logged);
     document.getElementById('account-mfa').classList.toggle('is-hidden', !mfa);
     document.getElementById('account-code-field').classList.toggle('is-hidden', !codePhase);
@@ -4440,6 +4655,9 @@
     document.getElementById('account-import-history').disabled = !logged || accountBusy || !(guestHistory.available > 0);
     document.getElementById('account-import-detail').textContent = !logged ? uiText('ui.mergeLocalHistory', '登录后可将本机观看历史合并到当前账号。') : guestHistory.available > 0 ? uiText('ui.mergeAvailable', '有 {value} 部登录前观看的短剧可合并。', { value: guestHistory.available }) : guestHistory.total > 0 ? uiText('ui.mergeNone', '没有待合并的新记录；已合并、删除或较旧的进度不会重复加入。') : uiText('ui.noGuestHistory', '本机暂无登录前的观看历史。');
     renderAccountProfile(data);
+    var accountRowRemoved = typeof accountProfiles !== 'undefined' && accountProfiles && accountProfiles.render(data, accountBusy, loginView);
+    document.getElementById('account-guest-state').classList.toggle('is-hidden', logged || loginView);
+    document.getElementById('account-login-back').classList.toggle('is-hidden', !loginView || !data.profiles_supported || accountLoginMethod === 'qr' && data.qr_login_available && !mfa);
     document.getElementById('account-sms-number').textContent = data.sms_number || '';
     document.getElementById('account-sms-content').textContent = data.sms_content || '';
     var smsImage = document.getElementById('account-sms-qr-image');
@@ -4463,6 +4681,7 @@
     document.getElementById('account-sync-detail').textContent = !syncActive && syncError ? localizedError(syncError, 'ui.syncIncomplete', '同步暂未完成') + (awaiting > 0 ? uiText('ui.awaitingCloudConfirmation', ' 其中 {value} 项观看进度已上传，等待云端读回确认。', { value: awaiting }) : '') : (logged ? syncDetail + (sync.last_sync ? uiText('ui.lastSync', ' 最近同步：{value}', { value: new Date(sync.last_sync).toLocaleTimeString() }) : '') : uiText('ui.loginSyncCopy', '收藏、点赞、观看历史和播放进度会与红果账号同步。'));
     renderAccountQR();
     renderAccountMessages(data, canSubmitAppCode);
+    if (accountRowRemoved && pageMode() === 'account' && !confirmOpen && !accountBusy) goFocus(firstContentFocus());
     document.querySelector('.side-item[data-page="account"] span:last-child').textContent = uiText('nav.account', '我的');
     if (pageMode() === 'account') document.getElementById('page-context').textContent = uiText('nav.account', '我的');
     var current = document.activeElement;
@@ -4471,7 +4690,7 @@
   }
   function renderAccountQR() {
     var data = accountData || {}, qr = accountQR ? accountQR.snapshot() : { active: false };
-    var available = !!data.qr_login_available && !data.logged_in;
+    var available = !!data.qr_login_available && accountLoginView(data) && data.phase !== 'mfa' && data.phase !== 'code';
     var visible = available && accountLoginMethod === 'qr';
     document.getElementById('account-login-methods').classList.toggle('is-hidden', !available);
     document.getElementById('account-qr-panel').classList.toggle('is-hidden', !visible);
@@ -4498,7 +4717,7 @@
     if (restoreFocus && pageMode() === 'account') goFocus(document.getElementById(accountLoginMethod === 'qr' ? 'account-method-qr' : 'account-method-phone'));
   }
   function startAccountQR() {
-    if (!accountQR || accountBusy || !accountData || !accountData.qr_login_available || accountData.logged_in) return;
+    if (!accountQR || accountBusy || !accountData || !accountData.qr_login_available || accountData.logged_in || pageMode() !== 'account') return;
     if (smsVerification) smsVerification.stop();
     if (accountKeypadOpen()) numericKeypad.close('context');
     accountLoginMethod = 'qr';
@@ -4608,7 +4827,7 @@
       if (!ok) { if (pageMode() === 'account') goFocus(document.getElementById('account-code')); return; }
       document.getElementById('account-code').value = '';
       renderAccountNumber(document.getElementById('account-code'));
-      if (pageMode() === 'account') goFocus(accountData.logged_in ? document.getElementById('account-logout') : document.getElementById('account-verify'));
+      if (pageMode() === 'account') { if (accountData.logged_in) finishAccountEntry(); else goFocus(document.getElementById('account-verify')); }
     });
   }
   function cancelAccountVerification(returnToSidebar) {
@@ -4623,6 +4842,68 @@
     if (accountBusy) return;
     if (smsVerification) smsVerification.start();
   }
+  function switchSavedAccount(uid) {
+    if (accountBusy || !accountData || !accountData.profiles_supported) return Promise.resolve(false);
+    if (smsVerification) smsVerification.stop();
+    if (accountQR) accountQR.cancel();
+    if (accountKeypadOpen()) numericKeypad.close('context');
+    return accountRequest('switch', { uid: uid }).then(function (ok) {
+      if (!ok) return false;
+      document.querySelectorAll('.account-input').forEach(function (field) { field.value = ''; renderAccountNumber(field); });
+      return true;
+    });
+  }
+  function chooseSavedAccount(uid) {
+    accountLoginRequested = false;
+    return switchSavedAccount(uid).then(function (ok) { if (ok) finishAccountEntry(); return ok; });
+  }
+  function beginAccountAdd() {
+    if (accountBusy || !accountData) return;
+    var origin = accountData.logged_in && accountData.profile && accountData.profile.uid || '';
+    accountLoginRequested = true;
+    accountLoginMethod = desktopShell ? 'phone' : 'qr';
+    var promise = origin ? switchSavedAccount('') : Promise.resolve(true);
+    promise.then(function (ok) {
+      if (!ok) { accountLoginRequested = false; renderAccount(); return; }
+      accountAddOrigin = origin;
+      if (!accountData.qr_login_available) accountLoginMethod = 'phone';
+      if (pageMode() !== 'account') { accountLoginRequested = false; return; }
+      accountPage.scrollTop = 0;
+      renderAccount();
+      if (accountLoginMethod === 'qr') startAccountQR();
+      else goFocus(firstVisible('#account-phone') || firstVisible('#account-method-phone'));
+    });
+  }
+  function useGuestAccount() {
+    accountLoginRequested = false; accountAddOrigin = '';
+    return switchSavedAccount('').then(function (ok) { if (ok) returnFromAccount(false); return ok; });
+  }
+  function cancelAccountLogin() {
+    if (accountBusy || pageMode() !== 'account') return;
+    if (accountQR) accountQR.cancel();
+    if (smsVerification) smsVerification.stop();
+    if (accountKeypadOpen()) numericKeypad.close('context');
+    var origin = accountAddOrigin;
+    accountLoginRequested = false; accountAddOrigin = '';
+    var pending = accountData && (accountData.phase === 'code' || accountData.phase === 'mfa') ? accountRequest('cancel') : Promise.resolve(true);
+    return pending.then(function (ok) {
+      if (!ok) { accountLoginRequested = true; accountAddOrigin = origin; renderAccount(); return false; }
+      return origin ? switchSavedAccount(origin) : true;
+    }).then(function (ok) { if (pageMode() === 'account') { accountPage.scrollTop = 0; renderAccount(); goFocus(firstContentFocus()); } return ok; });
+  }
+  function confirmForgetAccount(uid) {
+    if (accountBusy || !accountData || !accountData.profiles_supported) return;
+    ++confirmationGeneration;
+    confirmReturnFocus = document.activeElement;
+    confirmOperation = function () { return accountRequest('forget', { uid: uid }); };
+    confirmOpen = true;
+    document.getElementById('confirm-title').textContent = uiText('ui.accountForgetTitle', '移除此本机账号？');
+    document.getElementById('confirm-copy').textContent = uiText('ui.accountForgetCopy', '只移除本机保存的登录凭证。云端与本机观看记录不会删除，再次登录可继续使用。');
+    setActionButton(document.getElementById('confirm-accept'), uiText('account.forgetProfile', '移除'), 'icon-trash', 'account.forgetProfile');
+    document.getElementById('confirm-modal').classList.remove('is-hidden');
+    document.getElementById('confirm-modal').setAttribute('aria-hidden', 'false');
+    goFocus(document.getElementById('confirm-cancel'));
+  }
   function confirmAccountLogout() {
     ++confirmationGeneration;
     confirmReturnFocus = document.activeElement;
@@ -4632,7 +4913,8 @@
         if (ok) {
           document.querySelectorAll('.account-input').forEach(function (field) { field.value = ''; renderAccountNumber(field); });
           if (accountQR) accountQR.cancel();
-          if (accountLoginMethod === 'qr') confirmAfterClose = function () { if (pageMode() === 'account') startAccountQR(); };
+          accountLoginRequested = false; accountAddOrigin = '';
+          confirmAfterClose = function () { if (pageMode() === 'account') { renderAccount(); accountPage.scrollTop = 0; goFocus(firstContentFocus()); } };
         }
         return ok;
       });
@@ -5081,18 +5363,25 @@
     document.getElementById('confirm-title').textContent = uiText('content.followOnEndTitle', '追更这部短剧？');
     document.getElementById('confirm-copy').textContent = uiText('content.followOnEndCopy', '《{title}》仍在更新。追更后可在“我的 → 追更”中查看更新。', { title: contentText(title) });
     var accept = document.getElementById('confirm-accept');
+    var followSubmitting = false;
+    accept.setAttribute('aria-busy', 'false');
     setActionButton(accept, uiText('ui.follow', '追更'), 'icon-bell', 'ui.follow');
     accept.classList.add('confirm-reserve'); accept.classList.remove('confirm-danger');
     setActionButton(document.getElementById('confirm-cancel'), uiText('content.followOnEndLater', '暂不追更'), 'icon-close', 'content.followOnEndLater');
     document.getElementById('confirm-modal').classList.remove('is-hidden');
     document.getElementById('confirm-modal').setAttribute('aria-hidden', 'false');
     confirmOperation = function () {
+      if (followSubmitting) return Promise.resolve(false);
       if (epoch !== accountEpoch || playback.owner !== accountEpoch || activePlayback !== playback || !isPlaybackPage()) {
         document.getElementById('confirm-copy').textContent = uiText('content.followOnEndStateChanged', '追更未确认成功：播放或账号状态已变化，请重试。');
         return Promise.resolve(false);
       }
-      return fetchData('/api/v1/follow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ series_id: playback.item.series_id, enabled: true }) }).then(function () {
+      followSubmitting = true;
+      accept.setAttribute('aria-busy', 'true');
+      setActionButton(accept, uiText('content.followOnEndSubmitting', '正在追更…'), 'icon-bell', 'content.followOnEndSubmitting');
+      return fetchData('/api/v1/follow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ series_id: playback.item.series_id, enabled: true }) }).then(function (result) {
         if (epoch !== accountEpoch || generation !== confirmationGeneration) return false;
+        if (!result || result.confirmed !== true) throw new Error(uiText('ui.followUnconfirmed', '追更状态尚未确认，请稍后核对'));
         playback.item.following_update = true; playback.item.followed = true;
         if (featuredItem && featuredItem.series_id === playback.item.series_id) { featuredItem.following_update = true; featuredItem.followed = true; }
         if (currentDetail && currentDetail.series_id === playback.item.series_id) { currentDetail.following_update = true; currentDetail.followed = true; updateDetailActions(); }
@@ -5105,6 +5394,13 @@
           document.getElementById('confirm-copy').textContent = uiText('content.followOnEndFailed', '追更未完成：{error}。可以重试，或选择暂不追更。', { error: localizedError(error, 'common.operationFailed', '操作未完成，请重试。') });
         }
         return false;
+      }).then(function (ok) {
+        followSubmitting = false;
+        if (generation === confirmationGeneration && confirmOpen) {
+          accept.setAttribute('aria-busy', 'false');
+          setActionButton(accept, uiText('ui.follow', '追更'), 'icon-bell', 'ui.follow');
+        }
+        return ok;
       });
     };
     goFocus(document.getElementById('confirm-cancel'));
@@ -5291,11 +5587,27 @@
         if (!canContinuePlayback(playback)) { deferContinuation(playback); return; }
         if (epoch !== accountEpoch) return;
         if (!Array.isArray(series.items)) throw new Error(uiText('content.seriesInvalid', '系列剧响应无效'));
-        if (!series.items.length && series.source === 'related-no-seasons') {
+        function finishWithoutNextSeason(allowFeedAdvance) {
           setPlayerStatus(''); revealControls();
-          // This scene confirms no season relation, not a complete catalog.
-          // Leave the viewer in control instead of starting another drama.
-          offerEndRecommendations(playback, detail, true);
+          // Keep the recommendation channel's separate feed navigation policy.
+          if (pageMode() === 'recommend') {
+            if (!allowFeedAdvance) return;
+            if (feedItems.length > 1) {
+              playFeedItem(feedIndex + 1, undefined, undefined, null, null, null, newRecommendationOrientationContext());
+              return;
+            }
+          }
+          function showTerminalRecommendations() {
+            // A follow prompt can close after the account/playback changed.
+            if (!canContinuePlayback(playback) || epoch !== accountEpoch || playback.owner !== accountEpoch) return;
+            if (!offerEndRecommendations(playback, detail)) showNotice(uiText('content.seriesFinished', '本剧已播放完，暂无可播放的下一季'));
+          }
+          if (!offerFollowAtEnd(playback, detail, showTerminalRecommendations)) showTerminalRecommendations();
+        }
+        if (!series.items.length && series.source === 'related-no-seasons') {
+          // A successful no-relation query is a valid end for this playback.
+          // Unlike an error, it can offer the normal thirty-second countdown.
+          finishWithoutNextSeason(false);
           return;
         }
         if (!series.items.length) throw new Error(uiText('content.seriesInvalid', '系列剧响应无效'));
@@ -5343,18 +5655,10 @@
             refreshDetailAfterSeason(playback.item.series_id, successor);
             showNotice(uiText('content.continueSeason', '继续播放第{season}季', { season: successor.season_index }));
           } else {
-            setPlayerStatus(''); revealControls();
-            if (series.source === 'related-seasons') {
-              offerEndRecommendations(playback, detail, true);
-              return;
-            }
-            if (pageMode() === 'recommend' && feedItems.length > 1) playFeedItem(feedIndex + 1, undefined, undefined, null, null, null, newRecommendationOrientationContext());
-            else {
-              var recommendations = false;
-              var followPrompt = offerFollowAtEnd(playback, detail, function () { offerEndRecommendations(playback, detail); });
-              if (!followPrompt) recommendations = offerEndRecommendations(playback, detail);
-              if (!followPrompt && !recommendations) showNotice(uiText('content.seriesFinished', '本剧已播放完，暂无可播放的下一季'));
-            }
+            // Both a complete selector and a validated related-season catalog
+            // can end normally. Missing/conflicting season data above still
+            // throws, and the catch below permits only manual recommendations.
+            finishWithoutNextSeason(series.source !== 'related-seasons');
           }
         }
         if (current && current.season_index > 0) {
@@ -5453,6 +5757,7 @@
 
   function cancelPlaybackPreparation() {
     if (typeof cancelMedia3EpisodeQueue === 'function') cancelMedia3EpisodeQueue();
+    if (typeof webosShell !== "undefined" && webosShell) cancelWebOSLookahead();
     resetNextSeasonHint();
     if (portraitBackdrop) portraitBackdrop.reset();
     clearPrefetchedEpisodeHint();
@@ -5518,7 +5823,7 @@
       }, 1200);
       handoff.promise.then(function (data) {
         if (settled) return;
-        if (!data || !data.path || handoff.prefetchMode !== 'full') { finish(data); return; }
+        if (!data || !data.path || handoff.prefetchMode !== 'full' || (webosShell && window.HongguoWebOSMSE && window.HongguoWebOSMSE.canHandoff(data.path))) { finish(data); return; }
         fetch(data.path, { method: 'HEAD', signal: signal }).then(function (response) {
           finish(response && response.ok ? data : null);
         }, function () { finish(null); });
@@ -5617,6 +5922,14 @@
     media3EpisodeQueue = null;
     if (queued.adapter && queued.adapter.cancelQueuedNext) queued.adapter.cancelQueuedNext();
   }
+  function tryManualQueuedMedia3Episode(index, episode, position) {
+    var queued = media3EpisodeQueue, playback = activePlayback;
+    return !!(queued && playback && queued.playback === playback && index === feedIndex &&
+      Number(episode) === playback.episode + 1 && Number(position) === 0 && isPlaybackPage() &&
+      playback.owner === accountEpoch && playback.generation === feedGeneration && !applicationInBackground &&
+      !applicationHidden() && !qualityPrevious && !seasonSwitchRequest && !playback.continuationPending &&
+      queued.target.episode === Number(episode) && queued.adapter.advanceQueuedNext && queued.adapter.advanceQueuedNext());
+  }
   function queuePreparedMedia3Episode(info, target, data, signal) {
     var adapter = window.HongguoNativePlaybackAdapter, playback = activePlayback;
     // First experiment: complete local files, same drama, manual Media3 only.
@@ -5643,6 +5956,12 @@
         accept: current,
         transition: function (previous) { adoptQueuedMedia3Episode(queued, previous); },
         cancelled: function () { if (media3EpisodeQueue === queued) media3EpisodeQueue = null; },
+        manualFailed: function () {
+          if (media3EpisodeQueue !== queued) return;
+          media3EpisodeQueue = null;
+          if (activePlayback === playback && playback.owner === accountEpoch &&
+              playback.generation === feedGeneration && isPlaybackPage() && !applicationInBackground && !applicationHidden()) playFeedItem(feedIndex, target.episode, 0);
+        },
         rejected: function () {
           if (media3EpisodeQueue === queued) media3EpisodeQueue = null;
           // Let the established ended handler save completion and either
@@ -5662,10 +5981,12 @@
     var handoff = episodePrefetch.consume(target);
     media3EpisodeQueue = null;
     if (typeof watchStatisticsCollector !== 'undefined' && watchStatisticsCollector) watchStatisticsCollector.stop(false);
-    old.completed = true;
-    var duration = Number(previous.duration) || 0;
+    var completed = previous.completed !== false;
+    old.completed = completed;
+    var duration = Math.max(0, Number(previous.duration) || 0);
+    var position = Math.max(0, Number(previous.position) || 0);
     changeLibrary({ action: 'progress', drama: basicDrama(old.item), episode: old.episode, video_id: old.vid,
-      position: duration > 0 ? duration : Math.max(0, Number(previous.position) || 0), duration: Math.max(0, duration), completed: true }, true);
+      position: completed && duration > 0 ? duration : position, duration: Math.max(position, duration), completed: completed }, true);
     interruptPlaybackPresentation(old);
     resetNextSeasonHint();
     clearRangeStallTimer();
@@ -5682,7 +6003,7 @@
       orientationContext: old.orientationContext, orientationChecked: true,
       mode: data.mode, rangeFallback: data.range_fallback || '', rangeFallbackAttempted: false,
       videoWidth: Number(data.video_width) || 0, videoHeight: Number(data.video_height) || 0, recoveryAttempts: 0,
-      timing: { episode: target.episode, automatic_next: true, native_queue: true, prefetch_mode: 'full',
+      timing: { episode: target.episode, automatic_next: completed, native_queue: !queued.webos, mse_queue: !!queued.webos, prefetch_mode: 'full',
         started_at: at, ready_at: at, prefetch_ms: handoff && handoff.timing ? handoff.timing.ready_at - handoff.timing.started_at : null,
         handoff_wait_ms: 0, foreground_resolve_ms: null, prepared_before_switch: true, reported: false } };
     playbackRequest = { index: feedIndex, episode: target.episode, position: 0, vid: target.vid,
@@ -5694,17 +6015,121 @@
     // No src/load/play calls, cover, audio hold, focus change or controls timer.
     // The ordinary native frame/playing callbacks confirm the new episode.
   }
+  var webosLookaheadAbort = null;
+  function cancelWebOSLookahead() { if (webosLookaheadAbort) webosLookaheadAbort.abort(); webosLookaheadAbort = null; }
+  function warmWebOSLookahead(info, target, signal) {
+    cancelWebOSLookahead();
+    var count = playbackPreferences.webos_prefetch_count, controller = new AbortController();
+    webosLookaheadAbort = controller;
+    if (signal) signal.addEventListener('abort', function () { controller.abort(); }, { once: true });
+    function current() { return !controller.signal.aborted && activePlayback && activePlayback.generation === info.generation && accountEpoch === info.owner && !applicationInBackground && !applicationHidden() && !document.getElementById('hero-video').paused; }
+    if (count < 2 || !current()) return;
+    getDetail(info.item, controller.signal).then(function (detail) {
+      function prepare(episode) {
+        if (!current() || episode >= info.episode + count) return;
+        var next = HongguoEpisodePrefetch.nextPrefetchEpisode(detail, episode);
+        if (!next) return;
+        var params = HongguoEpisodePrefetch.prepareParams(Object.assign({}, target, { vid: next.vid, episode: next.episode }));
+        return fetchData('/api/v1/play/info?' + new URLSearchParams(params), { signal: controller.signal }).then(function (data) { if (data && data.path) return prepare(next.episode); });
+      }
+      return prepare(target.episode);
+    }).catch(function () {});
+  }
+  function updateWebOSBadge(playback) {
+    if (!webosShell) return;
+    var badge = document.getElementById('webos-episode-badge');
+    if (!badge) return;
+    var position = playbackPreferences.webos_episode_badge;
+    badge.classList.toggle('is-hidden', !playback || !playback.started || position === 'off');
+    badge.setAttribute('data-position', position);
+    badge.setAttribute('data-background', playbackPreferences.webos_badge_background ? 'true' : 'false');
+    if (playback) {
+      var episode = Math.max(1, Number(playback.episode) || 1);
+      var total = Number(playback.item && playback.item.episode_count);
+      var text = Number.isFinite(total) && total >= episode
+        ? uiText('webos.badgeEpisodeTotal', '第 {episode} 集 / 共 {count} 集', { episode: episode, count: total })
+        : uiText('content.episodeNumber', '第{episode}集', { episode: episode });
+      if (badge.textContent !== text) badge.textContent = text;
+    }
+  }
+  function initWebOSExtras() {
+    if (!webosShell || !window.HongguoWebOSMSE) return;
+    var mse = window.HongguoWebOSMSE;
+    var continuity = document.getElementById('webos-continuity-settings'), badge = document.getElementById('webos-badge-settings');
+    if (!continuity || !badge) return;
+    continuity.classList.remove('is-hidden'); badge.classList.remove('is-hidden');
+    var toggle = document.getElementById('webos-mse-toggle'), background = document.getElementById('webos-badge-background');
+    function select(button, selected) { button.classList.toggle('account-primary', selected); button.setAttribute('aria-pressed', selected ? 'true' : 'false'); }
+    function render() {
+      select(toggle, mse.isEnabled()); toggle.textContent = mse.isEnabled() ? uiText('webos.continuityOn','连续播放已开启') : uiText('webos.continuityOff','连续播放已关闭');
+      select(background, playbackPreferences.webos_badge_background); background.textContent = playbackPreferences.webos_badge_background ? uiText('webos.badgeBackgroundOn','角标背景已开启') : uiText('webos.badgeBackgroundOff','角标背景已关闭');
+      document.querySelectorAll('.webos-prefetch-count').forEach(function (button) { select(button, Number(button.getAttribute('data-count')) === playbackPreferences.webos_prefetch_count); });
+      document.querySelectorAll('.webos-badge-position').forEach(function (button) { select(button, button.getAttribute('data-position') === playbackPreferences.webos_episode_badge); });
+      updateWebOSBadge(activePlayback);
+    }
+    if (window.HongguoI18n && window.HongguoI18n.onChange) window.HongguoI18n.onChange(render);
+    toggle.addEventListener('click', function () { mse.setEnabled(!mse.isEnabled()); episodePrefetch.cancel(); cancelWebOSLookahead(); render(); });
+    background.addEventListener('click', function () { playbackPreferences.webos_badge_background = !playbackPreferences.webos_badge_background; savePlaybackPreferences(); render(); });
+    document.querySelectorAll('.webos-prefetch-count').forEach(function (button) { button.addEventListener('click', function () { playbackPreferences.webos_prefetch_count = Number(button.getAttribute('data-count')); savePlaybackPreferences(); episodePrefetch.cancel(); cancelWebOSLookahead(); render(); }); });
+    document.querySelectorAll('.webos-badge-position').forEach(function (button) { button.addEventListener('click', function () { playbackPreferences.webos_episode_badge = button.getAttribute('data-position'); savePlaybackPreferences(); render(); }); });
+    render();
+  }
+  function initWebOSMSE() {
+    if (!webosShell || !window.HongguoWebOSMSE) return;
+    var mse = window.HongguoWebOSMSE;
+    function nextInfo() {
+      var playback = activePlayback, cached = episodePrefetch.peek();
+      if (!playback || !cached || !cached.target || cached.info.generation !== playback.generation || cached.info.owner !== accountEpoch || cached.target.series_id !== playback.item.series_id || cached.target.episode !== playback.episode + 1 || !episodePrefetch.readyFor(cached.target)) return null;
+      var data = episodePrefetch.readyDataFor(cached.target);
+      return data && data.mode === 'full' ? Object.assign({}, cached.target, { path: data.path }) : null;
+    }
+    mse.configure({
+      isFullCachedPath: function (path) { return !!(activePlayback && activePlayback.mode === 'full' && activePlayback.presentation && window.HongguoWebOS.sameMediaSource(path, activePlayback.presentation.source) && playbackPreferences.webos_prefetch_count > 0); },
+      getCurrentSeriesInfo: function () { return activePlayback ? { episode: activePlayback.episode, vid: activePlayback.vid, series_id: activePlayback.item.series_id } : null; },
+      getNextCachedInfo: nextInfo,
+      onBoundary: function (next, previous, advance) {
+        var info = nextInfo(), cached = episodePrefetch.peek(), old = activePlayback;
+        if (!info || !old || info.path !== next.path || old.completed || applicationInBackground || applicationHidden() || qualityPrevious || seasonSwitchRequest || !isPlaybackPage()) return false;
+        var data = episodePrefetch.readyDataFor(cached.target);
+        if (!data) return false;
+        cancelWebOSLookahead();
+        advance();
+        adoptQueuedMedia3Episode({ playback: old, target: cached.target, data: data, webos: true }, { completed: true, duration: previous.duration, position: previous.duration });
+        markPlaybackStarted(activePlayback);
+        return true;
+      }
+    });
+  }
   function maybePrefetchNextEpisode(video) {
     var playback = activePlayback;
-    if (!playback) return;
+    if (!playback || typeof idlePrefetchBlockedUntil !== 'undefined' && Date.now() < idlePrefetchBlockedUntil) return;
     var mode = typeof effectiveEpisodePrefetchMode === 'function' ? effectiveEpisodePrefetchMode() : 'range';
+    if (webosShell) {
+      updateWebOSBadge(playback);
+      if (video.paused || applicationInBackground || applicationHidden()) cancelWebOSLookahead();
+      if (!playback.webosWarm && Number(video.duration) - Number(video.currentTime) <= 8 && playback.started && !video.paused) {
+        var warmEntry = episodePrefetch.peek();
+        var warmData = warmEntry && warmEntry.target && episodePrefetch.readyDataFor(warmEntry.target);
+        if (warmData && warmData.mode === 'full') {
+          playback.webosWarm = true;
+          fetch(warmData.path, { headers: { Range: 'bytes=0-262143' } }).then(function (response) {
+            if (response.status === 206) return response.arrayBuffer();
+            if (response.body && response.body.cancel) return response.body.cancel();
+          }).catch(function () {});
+        }
+      }
+      if (!playback.webosWake && Number(video.duration) - Number(video.currentTime) <= 1.8 && playback.started && !video.paused) {
+        playback.webosWake = true; window.HongguoWebOS.wakeService().catch(function () {});
+      }
+      if (playbackPreferences.webos_prefetch_count === 0) return;
+    }
     episodePrefetch.maybe({ item: playback.item, series_id: playback.item.series_id, vid: playback.vid,
       episode: playback.episode, quality: playbackPreferences.quality, generation: playback.generation, owner: accountEpoch,
       codec_mode: typeof playbackCodecMode === 'function' ? playbackCodecMode() : 'default',
       content_type: typeof playbackContentType === 'function' ? playbackContentType(playback.item) : '',
       mode: (typeof rangePlaybackEnabled === 'function' && rangePlaybackEnabled()) ? 'range' : '',
       prefetch_mode: mode,
-      prefetch_after_seconds: HongguoEpisodePrefetch.prefetchThreshold(mode, playbackEngineName()),
+      prefetch_after_seconds: webosShell && mode === "full" ? 1 : HongguoEpisodePrefetch.prefetchThreshold(mode, playbackEngineName()),
       duration: Number(video.duration), position: Number(video.currentTime), paused: video.paused, ended: video.ended,
       stable_seconds: playback.stableSince ? Math.max(0, Date.now() - playback.stableSince) / 1000 : 0,
       started: playback.started, active: playback.generation === feedGeneration && isPlaybackPage() && !applicationInBackground && !applicationHidden() && !qualityPrevious });
@@ -5754,8 +6179,47 @@
     // Release the pixel buffer and reset any origin-tainted canvas state.
     canvas.width = 0; canvas.height = 0;
   }
+  // Defer the target artwork only for the exact prepared next episode.
+  // Only HTML5 owns a readable last-frame canvas. MPV Surface replacement
+  // clears the previous output on real hardware, so keep its artwork cover.
+  function clearPreparedTransitionHold(fallback) {
+    var hero = document.getElementById('hero');
+    if (!hero) return;
+    var hold = hero.__preparedTransitionHold;
+    if (hold) {
+      clearTimeout(hold.timer);
+      if (fallback && hold.generation === feedGeneration) {
+        if (playbackRequest && playbackRequest.generation === hold.generation) playbackRequest.preparedHoldFallback = true;
+        if (activePlayback && activePlayback.generation === hold.generation && activePlayback.timing) activePlayback.timing.prepared_hold_fallback = true;
+      }
+    }
+    hero.__preparedTransitionHold = null;
+    hero.classList.remove('is-prepared-transition-hold');
+  }
+  function beginPreparedTransitionHold(item, episode, generation, sourceGeneration, nativeAtSwitch, capturedLastFrame) {
+    if (nativeAtSwitch || !capturedLastFrame || typeof androidShell === 'undefined' || !androidShell || webosShell || !prefetchedEpisodeHint || !episodePrefetch.readyDataFor ||
+        prefetchedEpisodeHint.generation !== generation || prefetchedEpisodeHint.owner !== accountEpoch) return;
+    var cached = episodePrefetch.peek();
+    if (!cached || !cached.target || !cached.info || cached.info.generation !== sourceGeneration ||
+        cached.info.owner !== accountEpoch || cached.target.series_id !== item.series_id || cached.target.episode !== episode ||
+        cached.target.vid !== playbackRequest.vid || cached.target.prefetch_mode !== 'full') return;
+    var data = episodePrefetch.readyDataFor(cached.target);
+    if (!data || !data.path || data.mode !== 'full') return;
+    var hero = document.getElementById('hero');
+    var hold = { generation: generation, path: data.path, timer: null };
+    hero.__preparedTransitionHold = hold;
+    playbackRequest.preparedHold = 'html5';
+    hero.classList.add('is-prepared-transition-hold');
+    // Slow/failed transitions immediately return to the normal decoded
+    // artwork; neither route ever adds another player or another download.
+    hold.timer = setTimeout(function () {
+      if (hero.__preparedTransitionHold !== hold || generation !== feedGeneration) return;
+      if (!activePlayback || !playbackVideoReady(activePlayback, activePlayback.presentation, document.getElementById('hero-video'))) clearPreparedTransitionHold(true);
+    }, 800);
+  }
   function clearEpisodeCover(playback) {
     if (playback && activePlayback && playback !== activePlayback) return;
+    clearPreparedTransitionHold();
     var hero = document.getElementById('hero');
     var cover = document.getElementById('hero-episode-cover');
     var current = playback || activePlayback;
@@ -6095,7 +6559,11 @@
       if ((typeof webosShell === 'undefined' || !webosShell) && !nativePlaybackActive() && hero.classList.contains('is-episode-transition') &&
           hero.classList.contains('is-episode-cover')) {
         presentation.revealing = true;
-        hero.classList.add('is-native-frame-revealing');
+        // With a prepared HTML5 hold, the previous-frame canvas is the sole
+        // visible cover. Fading it before the opaque transition parent is
+        // removed exposes a black frame (117 measured 117 ms). Keep it
+        // opaque through the paint delay; complete() removes both together.
+        if (!hero.__preparedTransitionHold) hero.classList.add('is-native-frame-revealing');
         presentation.revealTimer = setTimeout(complete, 100);
         return;
       }
@@ -6136,6 +6604,7 @@
     clearRangeStallTimer();
     presentation.waiting = false;
     playback.started = true;
+    if (typeof webosShell !== "undefined" && webosShell) updateWebOSBadge(playback);
     playback.stableSince = Date.now();
     if (playback.autoRecommendation && !playback.autoRecommendationRecorded && playback.item && playback.item.series_id) {
       playback.autoRecommendationRecorded = true;
@@ -6157,9 +6626,10 @@
       timing.video_start_ms = Math.max(0, Date.now() - timing.ready_at);
       timing.total_ms = Math.max(0, Date.now() - timing.started_at);
       playbackTiming.push({ episode: timing.episode, automatic_next: timing.automatic_next, prefetch_mode: timing.prefetch_mode, prefetch_ms: timing.prefetch_ms,
-        native_queue: !!timing.native_queue,
+        native_queue: !!timing.native_queue, mse_queue: !!timing.mse_queue,
         handoff_wait_ms: timing.handoff_wait_ms, foreground_resolve_ms: timing.foreground_resolve_ms,
         prepared_before_switch: timing.prepared_before_switch,
+        prepared_hold: timing.prepared_hold || '', prepared_hold_fallback: !!timing.prepared_hold_fallback,
         source_ready_ms: Math.max(0, timing.ready_at - timing.started_at),
         native_frame_ms: presentation && presentation.frame_at ? Math.max(0, presentation.frame_at - timing.ready_at) : null,
         native_stop_fence_ms: nativeStopFenceMs,
@@ -6230,7 +6700,7 @@
       stageNativePlaybackStartPosition(position);
       video.classList.add('has-source');
       video.load();
-      if (video.setSourceCodec) video.setSourceCodec(values[1].video_codec);
+      if (video.setSourceCodec) video.setSourceCodec(values[1].video_codec, values[1].video_width, values[1].video_height);
       setPlayerStatus(episodeLoadingText(playback.episode));
       if (!applicationHidden() && !applicationInBackground) playMedia(video).catch(function () { setPlayerStatus(uiText('ui.standardPlaybackFailed', '标准播放也未能启动'), true); });
     }).catch(function (error) {
@@ -6252,7 +6722,7 @@
       if (feedPager.error) { showNotice(uiText('ui.recommendationRetry', '推荐加载失败，请再按向下重试')); }
       if (feedPager.hasMore() || feedPager.error) {
         feedPager.load(!!feedPager.error).then(function () { if (pageMode() === 'recommend' && feedPager.generation === pendingGeneration && feedIndex === pendingIndex && index < feedItems.length) playFeedItem(index, undefined, undefined, null, null, null, orientationContext); });
-      } else showNotice(uiText('ui.allRecommendations', '已浏览全部推荐'));
+      } else showNotice(uiText('ui.allRecommendations', '暂无新的推荐，可稍后换一批'));
       return;
     }
     if (index >= feedItems.length) return;
@@ -6341,7 +6811,10 @@
         prewarmedEpisodeCover.series_id === item.series_id && prewarmedEpisodeCover.episode === incomingEpisode) incomingVid = prewarmedEpisodeCover.vid;
     playbackRequest.vid = incomingVid || '';
     if (sameDrama && incomingVid) reusePrewarmedEpisodeCover({ series_id: item.series_id, vid: incomingVid });
-    if (sameSeries && !(recovery && recovery.recoveryAttempts)) beginPrefetchedEpisodeHint(item, incomingEpisode, generation, hintStartedAt, sourceGeneration);
+    if (sameSeries && !(recovery && recovery.recoveryAttempts)) {
+      beginPrefetchedEpisodeHint(item, incomingEpisode, generation, hintStartedAt, sourceGeneration);
+      if (keepRangeFrame) beginPreparedTransitionHold(item, incomingEpisode, generation, sourceGeneration, nativeAtSwitch, capturedLastFrame);
+    }
     setFeatured(Object.assign({}, item, { start_episode: incomingEpisode }), !incomingEpisode, transitionKind);
     updateSeriesRows();
     setPlayerStatus(episodeLoadingText(incomingEpisode));
@@ -6359,6 +6832,7 @@
     // the same paint. Other transitions still paint the reset cover separately.
     var sourceResetCover = keepRangeFrame ? prefetchedEpisodeResetCover(generation) : null;
     var paintedSourceResetCover = null;
+    var deferredCoverAtReset = !!hero.__preparedTransitionHold;
     var prefetchedSourceReset = false;
     if (sourceResetCover) hero.classList.add('is-range-source-reset');
     var coveredReset = waitForPlaybackPaint(generation, request.signal).then(function (painted) {
@@ -6425,7 +6899,8 @@
           timing: { episode: episode, automatic_next: fastContinuation || !!(recovery && recovery.automaticNext), prefetch_mode: prefetchMode, started_at: switchStartedAt, ready_at: 0,
             prefetch_started_at: 0, prefetch_ready_at: 0, prefetch_ms: null, handoff_wait_ms: null,
             foreground_resolve_started_at: 0, foreground_resolve_ms: null,
-            prepared_before_switch: false, reported: false } };
+            prepared_before_switch: false, prepared_hold: playbackRequest.preparedHold || '',
+            prepared_hold_fallback: !!playbackRequest.preparedHoldFallback, reported: false } };
         if (autoCinemaCandidate && generation === autoCinemaGeneration) autoCinemaSession = activePlayback;
         // Artwork readiness is independent of the media prefetch mode and its
         // quiet-loading deadline. Pending image decode can finish here too.
@@ -6506,16 +6981,20 @@
           if (typeof syncNativePlaybackPageState === 'function') syncNativePlaybackPageState();
           placeholder.classList.add('is-hidden');
           video.load();
-          if (video.setSourceCodec) video.setSourceCodec(data.video_codec);
+          if (video.setSourceCodec) video.setSourceCodec(data.video_codec, data.video_width, data.video_height,
+            sameSeries && prefetchedSourceReset && data.mode === 'full');
           setPlayerStatus(episodeLoadingText(activePlayback.episode));
           if (!applicationHidden() && !applicationInBackground) playMedia(video).catch(function () { setPlayerStatus(''); revealControls(); showNotice(uiText('content.videoReadyConfirm', '视频已准备好，请按确认键开始播放')); });
           else { setPlayerStatus(''); revealControls(); }
         }
+        var heldTransition = hero.__preparedTransitionHold;
+        if (heldTransition && (!prefetchedSourceReset || heldTransition.path !== data.path)) clearPreparedTransitionHold(true);
         if (!keepRangeFrame) { attachPreparedSource(); return; }
         // Cover the source replacement before it reaches Android's video
         // compositor, and keep the cover until a frame from this source is ready.
         hero.classList.add('is-range-source-reset');
-        if (prefetchedSourceReset && paintedSourceResetCover && prefetchedEpisodeResetCover(generation) === paintedSourceResetCover) {
+        if (prefetchedSourceReset && paintedSourceResetCover && (!deferredCoverAtReset || hero.__preparedTransitionHold) &&
+            prefetchedEpisodeResetCover(generation) === paintedSourceResetCover) {
           attachPreparedSource(); return;
         }
         return waitForPlaybackPaint(generation, request.signal).then(function (painted) {
@@ -6592,6 +7071,7 @@
       playerReturnFocus = returnFocus || document.activeElement;
     }
     shell.dataset.mode = 'player';
+    if (typeof refreshDesktopPlaybackAwake === 'function') refreshDesktopPlaybackAwake();
     renderWatchingReturn();
     shell.classList.add('is-player');
     if (typeof syncNativePlaybackPageState === 'function') syncNativePlaybackPageState();
@@ -6696,7 +7176,8 @@
       var meta = document.createElement('span');
       meta.className = 'catalog-card-meta';
       meta.textContent = catalogMeta(item);
-      card.appendChild(image);
+      var artwork = document.createElement('span'); artwork.className = 'catalog-card-artwork';
+      artwork.appendChild(image); card.appendChild(artwork);
       card.appendChild(title);
       card.appendChild(meta);
       card.addEventListener('click', function () { startPlayer(item, card); });
@@ -7421,7 +7902,7 @@
     favorite.setAttribute('aria-label', uiText(saved ? 'ui.favorited' : 'ui.favorite', saved ? '已收藏' : '收藏'));
     favorite.querySelector('span').textContent = uiText(saved ? 'ui.favorited' : 'ui.favorite', saved ? '已收藏' : '收藏');
     var following = followIsActive(currentDetail);
-    var ended = followState(currentDetail) === 'ended';
+    var ended = followState(currentDetail) === 'ended' && !following;
     follow.classList.toggle('is-active', following);
     follow.classList.toggle('is-hidden', ended);
     follow.setAttribute('aria-pressed', String(following));
@@ -7555,7 +8036,8 @@
       var image = document.createElement('img'); image.className = 'actor-work-image'; setCover(image, item);
       var title = document.createElement('strong'); title.className = 'actor-work-title'; setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
       var meta = document.createElement('span'); meta.className = 'actor-work-meta'; meta.textContent = dramaMeta(item);
-      card.appendChild(image); card.appendChild(title); card.appendChild(meta);
+      var artwork = document.createElement('span'); artwork.className = 'drama-poster';
+      artwork.appendChild(image); card.appendChild(artwork); card.appendChild(title); card.appendChild(meta);
       card.addEventListener('click', function () {
         var returnFocus = actorWorksReturnFocus;
         closeActorWorks(false);
@@ -7856,9 +8338,9 @@
 
   function renderFollow(items, append) {
     if (!append) followGrid.innerHTML = '';
-    if (!followPager.items.length && !followPager.busy) {
+    if (!followPager.items.length && !followPager.hasMore()) {
       var logged = accountData && accountData.logged_in;
-      renderRecordEmpty(followGrid, logged ? uiText('ui.followEmpty', '还没有追更中的短剧。') : uiText('ui.followLogin', '登录红果账号后查看追更。'), logged ? uiText('follow.description', '在详情页点“追更”，即可添加。') : '', 'bell');
+      renderRecordEmpty(followGrid, logged ? uiText('ui.followEmpty', '暂无追更') : uiText('ui.followLogin', '登录后查看追更'), '', 'bell');
       return;
     }
     (items || []).forEach(function (item) {
@@ -7870,7 +8352,7 @@
       var watched = item.latest_watched_episode || (libraryEntry(item.series_id) || {}).episode || 0;
       var meta = document.createElement('span'); meta.textContent = watched ? uiText('ui.watchedEpisode', '已看第{episode}集', { episode: watched }) : item.episode_count ? uiText('content.episodeCount', '全{count}集', { count: item.episode_count }) : uiText('common.updating', '更新中');
       var status = document.createElement('span'); status.className = 'follow-card-status';
-    status.textContent = followState(item) === 'ended' ? uiText('common.finished', '已完结') : item.has_watched_latest_episode ? uiText('ui.followCaughtUp', '已追平') : item.show_update_frequency || uiText('common.updating', '更新中');
+      status.textContent = item.follow_album_title ? uiText('ui.followAlbum', '合集：{title}', { title: contentText(item.follow_album_title) }) : followState(item) === 'ended' ? uiText('common.finished', '已完结') : item.has_watched_latest_episode ? uiText('ui.followCaughtUp', '已追平') : item.show_update_frequency || uiText('common.updating', '更新中');
       copy.appendChild(title); copy.appendChild(meta); copy.appendChild(status); card.appendChild(dramaPoster(image, item)); card.appendChild(copy);
       card.addEventListener('click', function () { startPlayer(item, card); });
       card.addEventListener('focus', function () { card.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
@@ -8302,6 +8784,7 @@
     if (!item) return;
     libraryEditing = false;
     shell.dataset.mode = kind;
+    if (typeof refreshDesktopPlaybackAwake === 'function') refreshDesktopPlaybackAwake();
     document.querySelectorAll('.side-item').forEach(function (node) { node.classList.toggle('is-active', node === item); });
     renderLibrary(false);
     goFocus(firstVisible('.library-tab[data-library-view="' + kind + '"]'));
@@ -9033,6 +9516,16 @@
       if (!detailModalOpen || generation !== detailGeneration) return;
       currentDetail = Object.assign({}, item, detail);
       renderDetail(currentDetail);
+      if (accountData && accountData.logged_in) {
+        var followOwner = accountEpoch, followItem = currentDetail;
+        fetchData('/api/v1/follow?series_id=' + encodeURIComponent(item.series_id)).then(function (state) {
+          if (!state || state.known !== true || followOwner !== accountEpoch || generation !== detailGeneration || currentDetail !== followItem || !detailModalOpen) return;
+          // Do not overwrite a confirmed click that occurred while the read was pending.
+          if (followItem.__followChanged) return;
+          followItem.followed = state.following_update === true; followItem.following_update = followItem.followed;
+          updateDetailActions();
+        }).catch(function () {});
+      }
       if (detailTab === 'reviews' || detailTab === 'related') renderDetailSocial(detailTab);
       focusLoadedDetailEpisode();
     }).catch(function (error) {
@@ -9150,6 +9643,17 @@
 
   function activatePage(item, restoring) {
     cancelSearchSuggestionActivation();
+    var priorPage = pageMode();
+    if (priorPage === 'account' && item.dataset.page !== 'account' && accountBusy) return;
+    if (priorPage === 'account' && item.dataset.page !== 'account' && accountAddOrigin && accountData && !accountData.logged_in) {
+      cancelAccountLogin().then(function (ok) { if (ok && pageMode() === 'account') activatePage(item, restoring); });
+      return;
+    }
+    if (item.dataset.page === 'account' && priorPage !== 'account') {
+      accountReturnPage = priorPage; accountLoginRequested = null; accountAddOrigin = '';
+      accountLoginMethod = 'qr'; delete lastPageFocus.account;
+    }
+    if (priorPage === 'account' && item.dataset.page !== 'account') { accountLoginRequested = null; accountAddOrigin = ''; }
     if (item.dataset.page === 'apps' && (typeof recommendedApps === 'undefined' || !recommendedApps || !recommendedApps.supported)) return;
     if (typeof phoneSearch !== 'undefined' && phoneSearch) phoneSearch.stop();
     if (typeof watchStatisticsCollector !== 'undefined' && watchStatisticsCollector) watchStatisticsCollector.stop(true);
@@ -9181,6 +9685,7 @@
     document.querySelectorAll('.side-item').forEach(function (node) { node.classList.toggle('is-active', node === item); });
     var label = item.querySelector('[data-i18n]');
     shell.dataset.mode = item.dataset.page || 'recommend';
+    if (typeof refreshDesktopPlaybackAwake === 'function') refreshDesktopPlaybackAwake();
     renderWatchingReturn();
     if (typeof syncNativePlaybackPageState === 'function') syncNativePlaybackPageState();
     document.getElementById('page-context').textContent = label ? label.textContent : uiText('ui.page', '页面');
@@ -9232,8 +9737,9 @@
     } else if (item.dataset.page === 'account') {
       mainSurface.classList.add('has-workspace');
       accountPage.classList.remove('is-hidden');
+      accountPage.scrollTop = 0;
       renderAccount();
-      if (accountQR && accountLoginMethod === 'qr' && accountQR.snapshot().state === 'idle') startAccountQR();
+      if (accountQR && accountLoginView(accountData) && accountLoginMethod === 'qr' && (!accountData || accountData.phase !== 'mfa' && accountData.phase !== 'code') && ['idle','cancelled','expired','failed'].indexOf(accountQR.snapshot().state) >= 0) startAccountQR();
       pollAccount();
     } else if (item.dataset.page === 'settings') {
       mainSurface.classList.add('has-workspace');
@@ -9242,6 +9748,7 @@
       // has settled; a synchronous popup here could lose its default focus.
       if (playbackRepair) playbackRepair.refresh().catch(function () {});
       if (announcements) announcements.refresh();
+      if (desktopMediaCache) desktopMediaCache.refresh();
     } else if (item.dataset.page === 'support') {
       mainSurface.classList.add('has-workspace');
       supportPage.classList.remove('is-hidden');
@@ -9322,6 +9829,7 @@
     markFocus(event.target);
     queueTailCheck();
     var zone = zoneOf(event.target);
+    if (pageMode() === 'account' && event.target.closest('#account-page')) revealAccountFocus(event.target);
     if (zone === 'controls' && event.target.closest('.playback-buttons')) lastPlaybackControl = event.target;
     if (zone === 'sidebar') clearTimeout(controlsTimer);
     else if (isPlaybackPage() && ['controls', 'timeline', 'actions', 'channels'].indexOf(zone) >= 0) revealControls();
@@ -9512,18 +10020,22 @@
     },
     onStatus: function (data) { acceptAccountStatus(data); },
     onChange: function () { renderAccount(); },
-    onComplete: function () { if (pageMode() === 'account') goFocus(document.getElementById('account-logout')); }
+    onComplete: finishAccountEntry
   });
-  document.getElementById('account-method-qr').addEventListener('click', startAccountQR);
-  document.getElementById('account-method-phone').addEventListener('click', function () { accountLoginMethod = 'phone'; cancelAccountQR(true); });
+  document.getElementById('account-method-qr').addEventListener('click', function () { accountLoginRequested = true; startAccountQR(); });
+  document.getElementById('account-method-phone').addEventListener('click', function () { accountLoginRequested = true; accountLoginMethod = 'phone'; cancelAccountQR(true); });
   document.getElementById('account-qr-refresh').addEventListener('click', startAccountQR);
-  document.getElementById('account-qr-cancel').addEventListener('click', function () { cancelAccountQR(true); });
+  document.getElementById('account-qr-cancel').addEventListener('click', function () { if (accountData && accountData.profiles_supported) cancelAccountLogin(); else cancelAccountQR(true); });
+  document.getElementById('account-login-back').addEventListener('click', cancelAccountLogin);
   window.addEventListener('pagehide', function () { if (accountQR && accountQR.snapshot().active) accountQR.cancel(); });
   document.getElementById('account-login').addEventListener('click', accountLogin);
   document.getElementById('account-country-close').addEventListener('click', function () { closeAccountCountryModal(false); });
   document.getElementById('account-verify').addEventListener('click', verifyAccountSMS);
   document.getElementById('account-cancel').addEventListener('click', cancelAccountVerification);
   document.getElementById('account-change-phone').addEventListener('click', cancelAccountVerification);
+  var accountProfiles = window.HongguoAccountProfiles ? window.HongguoAccountProfiles.create({
+    document: document, text: uiText, switchTo: chooseSavedAccount, add: beginAccountAdd, guest: useGuestAccount, forget: confirmForgetAccount
+  }) : null;
   document.getElementById('account-logout').addEventListener('click', confirmAccountLogout);
   document.getElementById('account-sync').addEventListener('click', function () { accountRequest('sync'); });
   document.getElementById('account-import-history').addEventListener('click', function () {
@@ -9574,7 +10086,7 @@
     var button = this;
     var generation = confirmationGeneration;
     button.disabled = true;
-    confirmOperation().then(function (ok) { button.disabled = false; if (ok && confirmOpen && generation === confirmationGeneration) closeConfirmation(); });
+    confirmOperation().then(function (ok) { if (generation !== confirmationGeneration) return; button.disabled = false; if (ok && confirmOpen) closeConfirmation(); });
   });
   document.getElementById('hero-feed-focus').addEventListener('click', toggleVideo);
   installRecommendationGestures();
@@ -9905,19 +10417,29 @@
   if (window.HongguoI18n && typeof window.HongguoI18n.onChange === 'function') window.HongguoI18n.onChange(function () { watchStatisticsView.render(); });
 
   var media = document.getElementById('hero-video');
-  var desktopPlaybackAwake = false;
-  function setDesktopPlaybackAwake(active) {
-    if (!desktopShell || !window.HongguoDesktop || String(window.HongguoDesktop.platform || '').indexOf('windows') !== 0 || desktopPlaybackAwake === !!active) return;
-    desktopPlaybackAwake = !!active;
-    try {
-      var app = window.go && window.go.main && window.go.main.desktopApp;
-      if (!app || typeof app.SetPlaybackAwake !== 'function') return;
-      var result = app.SetPlaybackAwake(desktopPlaybackAwake);
-      if (result && typeof result.catch === 'function') result.catch(function () {});
-    } catch (ignored) {}
+  var desktopPlaybackAwake = null;
+  if (desktopShell && window.HongguoDesktopPlaybackAwake && String(window.HongguoDesktop && window.HongguoDesktop.platform || '').indexOf('windows') === 0) {
+    desktopPlaybackAwake = window.HongguoDesktopPlaybackAwake.create({
+      window: window, document: document,
+      playbackActive: function () {
+        var miniActive = !!(window.HongguoDesktopMini && window.HongguoDesktopMini.isActive());
+        return !!activePlayback && (isPlaybackPage() || miniActive) &&
+          !media.paused && !media.ended && !media.error && !applicationInBackground;
+      },
+      report: function (active) {
+        var app = window.go && window.go.main && window.go.main.desktopApp;
+        if (!app || typeof app.SetPlaybackAwake !== 'function') return;
+        return app.SetPlaybackAwake(active);
+      }
+    });
   }
-  window.HongguoDesktopPlaybackAwake = setDesktopPlaybackAwake;
-  window.addEventListener('pagehide', function () { setDesktopPlaybackAwake(false); });
+  function refreshDesktopPlaybackAwake() {
+    if (desktopPlaybackAwake) desktopPlaybackAwake.sync();
+  }
+  window.HongguoDesktopPlaybackAwake = refreshDesktopPlaybackAwake;
+  ['play', 'playing', 'pause', 'ended', 'emptied', 'error'].forEach(function (event) {
+    media.addEventListener(event, refreshDesktopPlaybackAwake);
+  });
   watchStatisticsCollector.bind(media, window);
   media.addEventListener('loadedmetadata', function () {
     if (!activePlayback || activePlayback.generation !== feedGeneration) return;
@@ -9934,7 +10456,6 @@
     updatePlaybackControls();
   });
   media.addEventListener('playing', function () {
-    if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(true);
     document.getElementById('danmaku-layer').classList.remove('is-paused'); tickDanmaku();
     if (activePlayback) {
       activePlayback.pauseStartedAt = 0;
@@ -9943,7 +10464,6 @@
     }
     markPlaybackStarted(activePlayback);
   });
-  media.addEventListener('play', function () { if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(true); });
   media.addEventListener('nativeframe', function (event) {
     // Media3 can report a rendered frame before WebView's `playing` callback.
     // Reveal that real frame without treating the episode as started for
@@ -9992,7 +10512,6 @@
     saveProgress(false);
   });
   media.addEventListener('pause', function () {
-    if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(false);
     resetNextSeasonHint();
     if (typeof cancelFullEpisodePrefetchForPlayback === 'function') cancelFullEpisodePrefetchForPlayback(activePlayback);
     if (activePlayback) {
@@ -10068,7 +10587,6 @@
     if (media.paused) setPlayerStatus('');
   });
   media.addEventListener('error', function () {
-    if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(false);
     resetNextSeasonHint();
     if (!activePlayback || !media.getAttribute('src')) return;
     clearRangeStallTimer();
@@ -10087,7 +10605,6 @@
     setPlayerStatus(uiText('ui.playbackFailed', '这集未能正常播放'), true);
   });
   media.addEventListener('ended', function () {
-    if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(false);
     resetNextSeasonHint();
     clearRangeStallTimer();
     var playback = activePlayback;
@@ -10344,6 +10861,7 @@
     request: function () {
       var controller = new AbortController();
       return { abort: function () { controller.abort(); }, promise: accountRequest('verify', {}, controller.signal).then(function (ok) {
+        if (ok && accountData && accountData.logged_in) finishAccountEntry();
         return { confirmed: ok && accountData && accountData.logged_in, active: ok && accountData && accountData.phase === 'mfa', error: !ok };
       }) };
     },
@@ -10609,8 +11127,17 @@
     render: function (data) {
       var card = document.getElementById('playback-route-settings');
       card.classList.toggle('is-hidden', !data.supported);
+      var nativeDefault = data.defaultMode === 'media3';
+      var description = document.getElementById('playback-route-description');
+      var descriptionKey = nativeDefault ? 'settings.nativePlaybackDefaultDescription' : 'settings.playbackRouteDescription';
+      description.setAttribute('data-i18n', descriptionKey);
+      description.textContent = uiText(descriptionKey, nativeDefault ? '默认优先使用原生播放器（Media3），失败后尝试 HTML5；可手动选择 HTML5 优先，下次播放或切集时生效。' : '自动优先使用 HTML5；播放不流畅时可尝试原生播放器（Media3）。失败后仍会尝试另一种方式，下次播放或切集时生效。');
       card.querySelectorAll('.playback-route-action').forEach(function (button) {
+        var native = button.getAttribute('data-mode') === 'media3';
         var selected = button.getAttribute('data-mode') === data.mode;
+        var key = native ? (nativeDefault ? 'settings.nativePlaybackPriorityDefault' : 'settings.nativePlaybackPriority') : (nativeDefault ? 'settings.html5PlaybackPriority' : 'settings.autoDecodeDefault');
+        button.setAttribute('data-i18n', key);
+        button.textContent = uiText(key, native ? (nativeDefault ? '原生播放器优先（默认）' : '原生播放器优先') : (nativeDefault ? 'HTML5 优先' : '自动（默认）'));
         button.classList.toggle('account-primary', selected);
         button.setAttribute('aria-pressed', selected ? 'true' : 'false');
       });
@@ -10977,6 +11504,8 @@
   playbackMenuHintSeen = readPlaybackMenuHintSeen();
   restorePlaybackPreferences();
   initEpisodePrefetchSettings();
+  initWebOSMSE();
+  initWebOSExtras();
   initPortraitBackground();
   initDanmakuRegionSettings();
   initDanmakuSizeSettings();

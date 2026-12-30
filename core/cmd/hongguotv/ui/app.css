@@ -60,7 +60,7 @@ button:focus { outline: none; }
 .side-item > .side-notification-dot.is-hidden + .update-available-badge { right: 10px; }
 .app-shell.sidebar-icons .side-item > .update-available-badge,
 .app-shell.sidebar-icons .side-item > .side-notification-dot.is-hidden + .update-available-badge { top: auto; right: auto; left: calc(50% + 10px); bottom: 4px; margin-top: 0; }
-.settings-category > .update-available-badge { right: 6px; bottom: 5px; }
+/* System category badges belong to its label, not a bottom-right corner. */
 .side-notification-dot { display: block; flex: 0 0 9px; width: 9px; height: 9px; margin-left: auto; border-radius: 50%; background: #f35d7b; box-shadow: 0 0 0 2px #15151c; }
 
 /* Both rail widths are fixed preferences; focus never changes the layout. */
@@ -166,6 +166,8 @@ html.desktop-shell .hero-media { -webkit-user-select: none; user-select: none; }
 .hero-episode-cover { position: absolute; z-index: 3; top: 0; right: 0; bottom: 0; left: 0; visibility: hidden; opacity: 1; pointer-events: none; background-color: #000; background-size: contain; background-position: center; background-repeat: no-repeat; transition: opacity .1s ease; }
 .hero.is-episode-cover .hero-episode-cover { visibility: visible; }
 .hero.is-native-frame-revealing .hero-episode-cover, .hero.is-native-frame-revealing .hero-last-frame { opacity: 0; }
+/* Exact prepared successor only: hidden artwork stays decoded for recovery. */
+.hero.is-preparing-video.is-prepared-transition-hold .hero-episode-cover { visibility: hidden; opacity: 0; }
 .hero-last-frame { position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%); visibility: hidden; pointer-events: none; }
 .hero-last-frame.is-visible { visibility: inherit; }
 .is-cover-pending { opacity: 0 !important; }
@@ -260,7 +262,7 @@ html.desktop-shell .hero-media { -webkit-user-select: none; user-select: none; }
 .catalog-card-image.is-empty { opacity: 0; }
 .catalog-card-title { display: block; overflow: hidden; padding: 7px 9px 2px; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .catalog-card-meta { display: block; padding: 0 9px; color: #c0c1ca; font-size: 11px; }
-.catalog-card.is-focused, .catalog-card:focus:not(.pointer-focus-muted) { border-color: #fff; box-shadow: 0 0 0 3px #fff, 0 10px 26px rgba(0,0,0,.4); transform: translateY(-4px) scale(1.035); }
+
 .hero-title, .hero-episode, .hero-summary { position: absolute; z-index: 3; left: 8%; }
 .hero-title { bottom: 208px; max-width: 65%; font-size: 22px; font-weight: 700; }
 .hero-rank-badge { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; padding: 5px 9px; margin-bottom: 9px; color: rgba(255,255,255,.88); background: rgba(0,0,0,.24); border: 1px solid rgba(255,255,255,.18); border-radius: 7px; font-size: 13px; font-weight: 500; line-height: 1.4; pointer-events: none; }
@@ -435,7 +437,7 @@ html.android-shell #playback-command-menu { display: none !important; }
 .player-spinner { width: 34px; height: 34px; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: player-spin .8s linear infinite; }
 .player-status.is-loading .player-spinner { border-color: rgba(255,255,255,.4); border-top-color: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.65), inset 0 0 3px rgba(0,0,0,.5); }
 @keyframes player-spin { to { transform: rotate(360deg); } }
-.discussion-panel { position: absolute; z-index: 25; right: 0; top: 0; bottom: 0; width: 380px; width: clamp(380px, 30vw, 480px); padding: 20px; background: rgba(22,23,30,.98); border-left: 1px solid #454652; display: flex; flex-direction: column; }
+.discussion-panel { position: absolute; z-index: 25; right: 0; top: 0; bottom: 0; width: 380px; width: clamp(380px, 30vw, 480px); padding: 20px 20px 14px; background: rgba(22,23,30,.98); border-left: 1px solid #454652; display: flex; flex-direction: column; }
 .is-discussion-open .hero { width: auto; margin-right: 380px; margin-right: clamp(380px, 30vw, 480px); }
 .is-discussion-open .top-bar { right: 380px; right: clamp(380px, 30vw, 480px); }
 .is-discussion-open .top-status, .is-discussion-open .hero-top-right { display: none; }
@@ -466,6 +468,9 @@ html.android-shell #playback-command-menu { display: none !important; }
 #discussion-send, #player-compose-send { color: #fff; background: #f35d7b; }
 #discussion-target { margin: 0 0 8px; color: #f78ca4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-text-input { width: 100%; resize: none; padding: 12px; border: 1px solid #5c5d6a; border-radius: 9px; background: #191a22; color: #fff; font: inherit; line-height: 1.5; }
+#discussion-message:empty { display: none; }
+#discussion-message:not(:empty) { min-height: 0; margin: 6px 0 0; }
+.app-shell[data-mode="recommend"].is-discussion-open .page-context { display: none; }
 .player-form-message { min-height: 22px; margin: 8px 0 0; color: #eaa1b0; font-size: 14px; line-height: 1.4; }
 #player-compose label { display: block; color: #c6c6d2; margin-bottom: 12px; }
 #player-compose-send { flex: 1 1 auto; }
@@ -675,7 +680,7 @@ html.android-shell #playback-command-menu { display: none !important; }
 .search-result-card-image { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #2d2e36; border-radius: 10px; }
 .search-result-card-title { display: block; overflow: hidden; padding: 10px 4px 2px; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .search-result-card-meta { display: block; overflow: hidden; padding: 0 4px; color: #9697a3; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.search-result-empty { grid-column: 1 / -1; min-height: 170px; display: grid; place-items: center; padding: 20px; color: #9b9ca7; background: rgba(255,255,255,.035); border: 1px dashed rgba(255,255,255,.14); border-radius: 12px; text-align: center; }
+.search-result-empty { grid-column: 1 / -1; min-height: 170px; display: grid; place-items: center; padding: 20px; color: #9b9ca7; background: transparent; border: 0; text-align: center; }
 
 /* Mac-style content pages used by the Android TV build.  These pages keep
    the same rail, focus ring and dense spacing as the search surface while
@@ -717,7 +722,7 @@ html.android-shell #playback-command-menu { display: none !important; }
 .rank-row-intro { display: -webkit-box; overflow: hidden; color: #777985; font-size: 13px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .rank-row-heat { color: #ff8b25; font-size: 15px; font-weight: 700; }
 .rank-row.is-focused, .rank-row:focus:not(.pointer-focus-muted) { border-color: #fff; box-shadow: 0 0 0 3px #fff, 0 9px 25px rgba(0,0,0,.24); background: rgba(255,255,255,.05); }
-.rank-empty, .calendar-empty { display: grid; place-items: center; min-height: 190px; color: #91929d; border: 1px dashed rgba(255,255,255,.14); border-radius: 12px; }
+.rank-empty, .calendar-empty { display: grid; place-items: center; min-height: 190px; color: #91929d; border: 0; background: transparent; }
 
 .new-heading-row { margin-bottom: 18px; }
 .new-heading-row .new-filters { margin-left: auto; }
@@ -764,7 +769,7 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 .library-toolbar-button:disabled { opacity: .4; }
 .library-toolbar-button.is-focused, .library-toolbar-button:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; background: #343540; color: #fff; }
 .library-count { margin-bottom: 20px; }
-.library-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 28px 20px; padding-bottom: 24px; }
+.library-grid, .follow-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 28px 20px; padding-bottom: 24px; }
 .library-tile { min-width: 0; }
 .library-card { display: block; position: relative; width: 100%; padding: 0 0 10px; color: #fff; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 11px; scroll-margin: 14px; }
 .library-card img { display: block; width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 10px; background: #2d2e36; }
@@ -776,8 +781,8 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 .library-progress > span { display: block; height: 100%; background: #f35d7b; }
 .library-remove { display: block; width: 100%; min-height: 38px; margin-top: 6px; color: #ffb1bd; background: #45232b; border: 1px solid #75404d; border-radius: 8px; }
 .library-remove.is-focused, .library-remove:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; }
-.record-empty-state { display: flex; min-height: 280px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 28px; background: rgba(255,255,255,.018); border: 1px dashed #393a46; border-radius: 16px; color: #a9a9b3; text-align: center; }
-.record-empty-state svg { width: 46px; height: 46px; color: #f35d7b; opacity: .9; }
+.record-empty-state { display: flex; min-height: 280px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 28px; background: transparent; border: 0; color: #a9a9b3; text-align: center; }
+.record-empty-state svg { width: 46px; height: 46px; color: #9697a5; opacity: .9; }
 .record-empty-state strong { color: #dddde6; font-size: 20px; font-weight: 600; }
 .record-empty-state p { max-width: 460px; margin: 0 0 8px; color: #a9a9b3; line-height: 1.6; }
 .library-empty { grid-column: 1 / -1; }
@@ -792,6 +797,12 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 26px; }
 .confirm-button { min-width: 100px; min-height: 46px; padding: 0 22px; background: #3a3b47; border-radius: 1rem; }
 .confirm-danger { background: #9c354e; }
+/* Follow readback can take several requests. Keep the original action shape,
+   replace its icon with a CSS spinner and display the pending text immediately. */
+.confirm-button[aria-busy="true"] { opacity: 1; }
+.confirm-button[aria-busy="true"] .action-button-content > svg { display: none; }
+.confirm-button[aria-busy="true"] .action-button-content:before { content: ''; display: block; flex: 0 0 18px; width: 18px; height: 18px; margin-right: 6px; border: 2px solid rgba(255,255,255,.42); border-top-color: currentColor; border-radius: 50%; animation: player-spin .8s linear infinite; }
+
 .confirm-button.is-focused, .confirm-button:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; }
 .new-date-strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 4px 20px; scrollbar-width: none; }
 .new-date-strip::-webkit-scrollbar { display: none; }
@@ -911,12 +922,12 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 .actor-works-person p { max-width: 700px; margin: 5px 0 0; overflow: hidden; color: #aaaab6; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .actor-works-avatar { width: 52px; height: 52px; flex: 0 0 52px; object-fit: cover; border-radius: 50%; background: #30313b; }
 .actor-works-close { min-width: 70px; min-height: 44px; padding: 0 15px; color: #fff; background: rgba(255,255,255,.1); border-radius: 1rem; }
-.actor-works-close:focus:not(.pointer-focus-muted), .actor-works-retry:focus:not(.pointer-focus-muted), .actor-work-card:focus:not(.pointer-focus-muted), .actor-works-close.is-focused, .actor-works-retry.is-focused, .actor-work-card.is-focused { outline: none; box-shadow: 0 0 0 3px #fff; }
+.actor-works-close:focus:not(.pointer-focus-muted), .actor-works-retry:focus:not(.pointer-focus-muted), .actor-works-close.is-focused, .actor-works-retry.is-focused { outline: none; box-shadow: 0 0 0 3px #fff; }
 .actor-works-progress { padding: 18px 24px 10px; color: #c5c5ce; }
 .actor-works-retry { align-self: flex-start; min-height: 42px; margin: 0 24px 12px; padding: 0 20px; color: #fff; background: rgba(243,93,123,.24); border-radius: 1rem; }
 .actor-works-list { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; overflow-y: auto; padding: 10px 24px 24px; }
 .actor-work-card { display: flex; min-width: 0; flex-direction: column; padding: 0 0 8px; color: #fff; background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; }
-.actor-work-card:focus:not(.pointer-focus-muted), .actor-work-card.is-focused { background: rgba(255,255,255,.06); }
+
 .actor-work-image { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 9px; background: #2b2c34; }
 .actor-work-title { overflow: hidden; padding: 8px 4px 2px; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .actor-work-meta { overflow: hidden; padding: 0 4px; color: #9e9faa; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -932,7 +943,7 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
   .search-results { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .page-workspace { padding-left: 22px; padding-right: 22px; }
   .new-grid { grid-template-columns: repeat(5, minmax(0,1fr)); }
-  .library-grid { grid-template-columns: repeat(5, minmax(0,1fr)); }
+  .library-grid, .follow-grid { grid-template-columns: repeat(5, minmax(0,1fr)); }
   .rank-layout { gap: 18px; }
   .rank-subnav { flex-basis: 140px; }
   .rank-row { grid-template-columns: 34px 98px minmax(0,1fr); gap: 12px; }
@@ -1065,17 +1076,7 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 
 /* Shared decoration for full poster cards; compact thumbnails keep their layout. */
 .drama-poster { display: block; position: relative; min-width: 0; border-radius: 10px; }
-/* The whole button keeps remote focus; only its poster paints the ring.
-   Draw inside the reserved box so clipped cards and old WebViews retain
-   all four rounded edges, even while the image is loading or unavailable. */
-.search-result-card.is-focused, .search-result-card:focus:not(.pointer-focus-muted),
-.new-card.is-focused, .new-card:focus:not(.pointer-focus-muted),
-.library-card.is-focused, .library-card:focus:not(.pointer-focus-muted),
-.end-recommendation-card.is-focused, .end-recommendation-card:focus:not(.pointer-focus-muted) { outline: none; border-color: transparent; box-shadow: none; transform: none; }
-.search-result-card.is-focused > .drama-poster::after, .search-result-card:focus:not(.pointer-focus-muted) > .drama-poster::after,
-.new-card.is-focused > .drama-poster::after, .new-card:focus:not(.pointer-focus-muted) > .drama-poster::after,
-.library-card.is-focused > .drama-poster::after, .library-card:focus:not(.pointer-focus-muted) > .drama-poster::after,
-.end-recommendation-card.is-focused > .drama-poster::after, .end-recommendation-card:focus:not(.pointer-focus-muted) > .drama-poster::after { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; left: 0; border: 3px solid #fff; border-radius: inherit; content: ''; pointer-events: none; }
+/* Full poster card focus is defined by the shared artwork-only treatment below. */
 .poster-season-badge { position: absolute; z-index: 1; top: 8px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 4px 9px; overflow: hidden; color: #fff; background: rgba(12,13,18,.82); border: 1px solid rgba(255,255,255,.18); border-radius: 6px; font-size: 13px; font-weight: 600; line-height: 1.3; text-align: center; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 
 /* Keep the call to action inside the empty state, including old flex layouts. */
@@ -1087,9 +1088,9 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 /* Public interaction statistics share the current episode; no extra focus nodes. */
 .round-action .action-count { display: block; margin-top: 3px; font-size: 19px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .right-actions { top: 50%; transform: translateY(-50%); gap: 12px; }
-.support-page { display: flex; flex-direction: column; align-items: center; padding-top: 28px; }
+.support-page { display: flex; flex-direction: column; align-items: center; padding-top: 28px; padding-bottom: 16px; }
+.support-heading, .support-methods, .support-thanks { flex-shrink: 0; }
 .support-heading { width: 100%; max-width: 980px; text-align: center; }
-.support-kicker { display: block; margin-bottom: 10px; color: #f58ca2; font-size: 14px; letter-spacing: .12em; }
 .support-heading h1 { font-size: 34px; }
 .support-heading p { margin: 14px 0 0; color: #b9bac6; font-size: 17px; line-height: 1.75; }
 .support-methods { display: flex; align-items: stretch; width: 100%; max-width: 940px; margin-top: 28px; }
@@ -1133,6 +1134,18 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
   .support-card > p { margin-top: 12px; }
   .support-thanks { margin-top: 16px; }
 }
+/* TV short viewports must show the complete QR cards, focus ring and footer
+   together; keep the QR enlargement action for smaller screens. */
+@media (max-height: 600px) {
+  .support-page { padding-top: 12px; padding-bottom: 10px; }
+  .support-heading p { margin-top: 6px; line-height: 1.5; }
+  .support-methods { margin-top: 12px; }
+  .support-card { padding: 12px 18px; }
+  .support-card-head { margin-bottom: 9px; }
+  .support-qr-frame { height: 246px; height: calc(100vh - 294px); min-height: 160px; max-height: 246px; }
+  .support-card > p { margin-top: 9px; }
+  .support-thanks { margin-top: 12px; }
+}
 .app-shell[data-mode="support"] .top-bar, .app-shell[data-mode="account"] .top-bar { background: #111217; }
 
 /* In native Android playback the Media3/MPV surface is behind the WebView. Keep
@@ -1155,16 +1168,20 @@ html.native-playback .hero-video { display: none !important; }
 .follow-actions { display: flex; align-items: center; gap: 10px; }
 .follow-action { position: relative; }
 .follow-notification-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; margin-left: 7px; padding: 0 5px; color: #fff; background: #f35d7b; border-radius: 10px; font-size: 12px; line-height: 1; }
-.follow-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px 16px; }
-.follow-card { display: block; min-width: 0; padding: 0 0 10px; color: #fff; background: #1d1e27; border: 1px solid #30313c; border-radius: 10px; overflow: hidden; text-align: left; }
-.follow-card .drama-poster { height: 220px; background: #30313a; }
-.follow-card-image { display: block; width: 100%; height: 100%; object-fit: cover; }
-.follow-card-copy { display: block; padding: 10px 12px 0; }
-.follow-card-copy strong, .follow-card-copy > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.follow-card-copy strong { font-size: 17px; }
-.follow-card-copy > span:not(.follow-card-status) { margin-top: 6px; color: #bdbec9; font-size: 14px; }
-.follow-card-status { margin-top: 7px; color: #f58ca2; font-size: 13px; }
-.follow-card.is-focused, .follow-card:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; transform: translateY(-3px); }
+/* Match the library poster density and transparent treatment. Do not
+   reserve an empty title line on the sparse follow list. */
+.follow-grid { align-items: start; }
+.follow-card { display: block; position: relative; width: 100%; min-width: 0; padding: 0 0 10px; color: #fff; background: transparent; border: 1px solid transparent; border-radius: 11px; text-align: left; scroll-margin: 14px; }
+.follow-card .drama-poster { width: 100%; aspect-ratio: 2/3; background: #2d2e36; }
+.follow-card-image { display: block; width: 100%; height: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 10px; }
+.follow-card-copy { display: block; padding: 8px 4px 0; }
+.follow-card-copy strong { display: block; display: -webkit-box; max-height: 46px; line-height: 23px; overflow: hidden; font-size: 17px; font-weight: 700; white-space: normal; word-wrap: break-word; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.follow-card-copy > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.follow-card-copy > span:not(.follow-card-status) { margin-top: 3px; color: #bdbec9; font-size: 14px; }
+.follow-card-status { margin-top: 3px; color: #f58ca2; font-size: 13px; }
+.desktop-shell .follow-card-copy strong { font-size: 15px; line-height: 20px; max-height: 40px; }
+
+
 .follow-notification-view { min-height: 0; }
 /* Keep the tabs/header visible; the reminder list owns its vertical scrolling. */
 .follow-page.has-notifications { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
@@ -1189,7 +1206,7 @@ html.native-playback .hero-video { display: none !important; }
 .follow-notification-play.is-focused, .follow-notification-play:focus:not(.pointer-focus-muted), .follow-notification-action.is-focused, .follow-notification-action:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; }
 .follow-notification-row.is-unread { border-color: rgba(243,93,123,.7); background: #24202a; }
 .follow-grid > .record-empty-state { grid-column: 1 / -1; min-height: 300px; }
-.follow-notification-empty.record-empty-state { min-height: 260px; background: rgba(255,255,255,.018); color: #a9a9b5; font-size: 16px; }
+.follow-notification-empty.record-empty-state { min-height: 260px; background: transparent; color: #a9a9b5; font-size: 16px; }
 .library-type-filters, .history-filters { display: flex; gap: 10px; margin: 0 0 15px; }
 .detail-reviews-panel, .detail-related-panel { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; overflow-y: auto; padding: 14px 24px 22px; }
 .detail-reviews-list { display: flex; flex-direction: column; gap: 10px; }
@@ -1204,7 +1221,7 @@ html.native-playback .hero-video { display: none !important; }
 .related-card-image { display: block; width: 100%; height: 100%; object-fit: cover; }
 .related-card strong, .related-card > span { display: block; overflow: hidden; padding: 7px 9px 0; text-overflow: ellipsis; white-space: nowrap; }
 .related-card > span { padding-top: 4px; color: #bfc0cb; font-size: 13px; }
-.related-card.is-focused, .related-card:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 3px #fff; }
+
 .rank-heading-actions { display: flex; align-items: center; gap: 12px; }
 .rank-view-switch { display: flex; align-items: center; gap: 4px; padding: 4px; background: #20212a; border: 1px solid #393b49; border-radius: 10px; }
 .rank-view-tab { min-height: 36px; padding: 0 14px; color: #aaaab6; background: transparent; border-radius: 7px; font-size: 14px; }
@@ -1267,8 +1284,7 @@ html.native-playback .hero-video { display: none !important; }
 }
 @media (max-width: 1080px) { .rank-heading-row { flex-wrap: wrap; gap: 14px; } .rank-heading-row .rank-view-switch { margin-left: auto; } }
 @media (max-width: 700px) { .radar-heading { align-items: flex-start; flex-direction: column; } .rank-heading-row .rank-view-switch { margin-left: 0; } }
-@media (max-width: 1400px) { .follow-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (max-width: 1080px) { .follow-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } .detail-related-list { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1080px) { .detail-related-list { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .follow-heading, .follow-notification-heading { align-items: flex-start; flex-direction: column; } .follow-title-line, .library-title-line { align-items: flex-start; flex-direction: column; gap: 8px; } .follow-tabs, .library-tabs { gap: 18px; } .follow-actions { width: 100%; } .follow-actions .follow-action { flex: 1 1 auto; } .notification-popup { right: 14px; bottom: 14px; width: calc(100% - 28px); } }
 @media (max-width: 700px) { .follow-notification-row { min-height: 104px; } .follow-notification-play-content { grid-template-columns: 60px minmax(0, 1fr); gap: 4px 12px; } .follow-notification-image { grid-row: 1 / 3; } .follow-notification-time { grid-column: 2; text-align: left; } }
 .desktop-update-notes { max-width: 70rem; margin: 1rem 0; white-space: pre-wrap; overflow-wrap: break-word; font: inherit; color: #bfc1ce; line-height: 1.6; }
@@ -1345,7 +1361,10 @@ html.native-playback .hero-video { display: none !important; }
 .settings-category.is-active { color: #f97893; background: rgba(243,93,123,.18); font-weight: 700; }
 .settings-category.is-focused, .settings-category:focus:not(.pointer-focus-muted) { color: #fff; background: #383842; border-color: transparent; box-shadow: 0 0 0 3px #fff; }
 .settings-category.is-active.is-focused, .settings-category.is-active:focus:not(.pointer-focus-muted) { color: #f97893; background: rgba(243,93,123,.18); }
-.settings-category-dot { display: inline-block; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: #f35d7b; }
+.settings-category[data-settings-category="system"] { display: flex; align-items: center; justify-content: flex-start; }
+.settings-category[data-settings-category="system"] > span:first-child { min-width: 0; flex: 0 1 auto; }
+.settings-category-dot { display: inline-block; flex: 0 0 8px; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: #f35d7b; }
+.settings-category > .update-available-badge { position: static; flex: 0 0 16px; margin: 0 0 0 6px; vertical-align: middle; }
 .settings-page.is-grouped .settings-content { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; padding: 4px 8px 12px 4px; }
 .settings-page.is-grouped[data-active-settings-group="interface"] .settings-card:not([data-settings-group="interface"]),
 .settings-page.is-grouped[data-active-settings-group="playback"] .settings-card:not([data-settings-group="playback"]),
@@ -1449,3 +1468,124 @@ html.android-shell .control-content > .control-label { position: relative; top: 
 .publication-unavailable, .search-reservation-status { color: #a9aab5; font-size: 15px; }
 .search-reservation-status:not(:empty) { padding: 8px 0; }
 .search-reservation-retry { margin-top: 6px; }
+
+/* Full media artwork focus. A single outer ring follows the scaled poster;
+   the button remains the stable remote-focus and layout target. */
+.catalog-card, .search-result-card, .follow-card, .related-card, .actor-work-card { overflow: visible; }
+.catalog-card-artwork { display:block; position:relative; width:100%; border-radius:8px; background:#303139; }
+.actor-work-card > .drama-poster { width:100%; border-radius:9px; }
+.related-card > .drama-poster { padding:0; }
+.catalog-track, .end-recommendations-track { padding-top:10px; padding-left:10px; padding-right:10px; }
+.catalog-card.is-focused, .catalog-card:focus:not(.pointer-focus-muted),
+.search-result-card.is-focused, .search-result-card:focus:not(.pointer-focus-muted),
+.new-card.is-focused, .new-card:focus:not(.pointer-focus-muted),
+.library-card.is-focused, .library-card:focus:not(.pointer-focus-muted),
+.end-recommendation-card.is-focused, .end-recommendation-card:focus:not(.pointer-focus-muted),
+.follow-card.is-focused, .follow-card:focus:not(.pointer-focus-muted),
+.related-card.is-focused, .related-card:focus:not(.pointer-focus-muted),
+.actor-work-card.is-focused, .actor-work-card:focus:not(.pointer-focus-muted) { outline:none; border-color:transparent; box-shadow:none; -webkit-transform:none; transform:none; }
+.catalog-card > .catalog-card-artwork,
+.search-result-card > .drama-poster,
+.new-card > .drama-poster,
+.library-card > .drama-poster,
+.end-recommendation-card > .drama-poster,
+.follow-card > .drama-poster,
+.related-card > .drama-poster,
+.actor-work-card > .drama-poster { -webkit-transform-origin:center; transform-origin:center; -webkit-transition:-webkit-transform 120ms ease-out; transition:transform 120ms ease-out; }
+.catalog-card.is-focused > .catalog-card-artwork, .catalog-card:focus:not(.pointer-focus-muted) > .catalog-card-artwork,
+.search-result-card.is-focused > .drama-poster, .search-result-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.new-card.is-focused > .drama-poster, .new-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.library-card.is-focused > .drama-poster, .library-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.end-recommendation-card.is-focused > .drama-poster, .end-recommendation-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.follow-card.is-focused > .drama-poster, .follow-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.related-card.is-focused > .drama-poster, .related-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.actor-work-card.is-focused > .drama-poster, .actor-work-card:focus:not(.pointer-focus-muted) > .drama-poster { -webkit-transform:scale(1.02); transform:scale(1.02); box-shadow:0 0 0 1px #111217,0 0 0 4px #fff; z-index:3; }
+/* Clip the image, never the ring. Old WebViews ignore clip-path and retain the inherited radius. */
+.catalog-card > .catalog-card-artwork > img,
+.search-result-card > .drama-poster > img,
+.new-card > .drama-poster > img,
+.library-card > .drama-poster > img,
+.end-recommendation-card > .drama-poster > img,
+.follow-card > .drama-poster > img,
+.related-card > .drama-poster > img,
+.actor-work-card > .drama-poster > img { display:block; border-radius:inherit; -webkit-clip-path:inset(0 round 10px); clip-path:inset(0 round 10px); }
+.catalog-card-artwork > img { -webkit-clip-path:inset(0 round 8px); clip-path:inset(0 round 8px); }
+.actor-work-card > .drama-poster > img { -webkit-clip-path:inset(0 round 9px); clip-path:inset(0 round 9px); }
+@media (min-width:2400px) {
+.catalog-card.is-focused > .catalog-card-artwork, .catalog-card:focus:not(.pointer-focus-muted) > .catalog-card-artwork,
+.search-result-card.is-focused > .drama-poster, .search-result-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.new-card.is-focused > .drama-poster, .new-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.library-card.is-focused > .drama-poster, .library-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.end-recommendation-card.is-focused > .drama-poster, .end-recommendation-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.follow-card.is-focused > .drama-poster, .follow-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.related-card.is-focused > .drama-poster, .related-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.actor-work-card.is-focused > .drama-poster, .actor-work-card:focus:not(.pointer-focus-muted) > .drama-poster { -webkit-transform:scale(1.015); transform:scale(1.015); }
+}
+@media (min-width:3200px) {
+.catalog-card.is-focused > .catalog-card-artwork, .catalog-card:focus:not(.pointer-focus-muted) > .catalog-card-artwork,
+.search-result-card.is-focused > .drama-poster, .search-result-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.new-card.is-focused > .drama-poster, .new-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.library-card.is-focused > .drama-poster, .library-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.end-recommendation-card.is-focused > .drama-poster, .end-recommendation-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.follow-card.is-focused > .drama-poster, .follow-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.related-card.is-focused > .drama-poster, .related-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.actor-work-card.is-focused > .drama-poster, .actor-work-card:focus:not(.pointer-focus-muted) > .drama-poster { -webkit-transform:scale(1.01); transform:scale(1.01); }
+}
+@media (prefers-reduced-motion: reduce) {
+.catalog-card > .catalog-card-artwork,
+.search-result-card > .drama-poster,
+.new-card > .drama-poster,
+.library-card > .drama-poster,
+.end-recommendation-card > .drama-poster,
+.follow-card > .drama-poster,
+.related-card > .drama-poster,
+.actor-work-card > .drama-poster { -webkit-transition:none; transition:none; }
+.catalog-card.is-focused > .catalog-card-artwork, .catalog-card:focus:not(.pointer-focus-muted) > .catalog-card-artwork,
+.search-result-card.is-focused > .drama-poster, .search-result-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.new-card.is-focused > .drama-poster, .new-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.library-card.is-focused > .drama-poster, .library-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.end-recommendation-card.is-focused > .drama-poster, .end-recommendation-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.follow-card.is-focused > .drama-poster, .follow-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.related-card.is-focused > .drama-poster, .related-card:focus:not(.pointer-focus-muted) > .drama-poster,
+.actor-work-card.is-focused > .drama-poster, .actor-work-card:focus:not(.pointer-focus-muted) > .drama-poster { -webkit-transform:none; transform:none; }
+}
+
+.desktop-cache-path{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+/* webOS OLED episode badge, visible only when player controls are hidden. */
+.webos-episode-badge { display: none; position: absolute; z-index: 4; pointer-events: none; color: #fff; font-size: 16px; line-height: 1.4; padding: 5px 9px; border-radius: 6px; text-shadow: 0 1px 3px #000; }
+.app-shell.is-controls-hidden .webos-episode-badge:not(.is-hidden) { display: block; }
+.webos-episode-badge[data-background="true"] { background: rgba(0,0,0,.35); }
+.webos-episode-badge[data-position="top-left"] { top: 24px; left: 24px; }
+.webos-episode-badge[data-position="top-right"] { top: 24px; right: 24px; }
+.webos-episode-badge[data-position="bottom-left"] { bottom: 24px; left: 24px; }
+.webos-episode-badge[data-position="bottom-right"] { bottom: 24px; right: 24px; }
+.hero.is-preparing-video .webos-episode-badge, .hero.has-end-recommendations .webos-episode-badge { visibility: hidden; }
+
+/* Multi-account controls share the existing card and its single focus ring. */
+.account-profiles { margin-top: 1.2rem; padding-top: .9rem; border-top: 1px solid #30303a; }
+.account-profiles h2 { margin: 0 0 .7rem; }
+.account-profile-row { display: flex; align-items: stretch; gap: .55rem; margin: .55rem 0; }
+.account-profile-row .account-profile-switch { flex: 1 1 auto; min-width: 0; text-align: left; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: .6rem .85rem; }
+.account-profile-label, .account-profile-phone { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-profile-phone { color: #a9a9b5; font-size: .82em; }
+.account-profile-phone:empty { display: none; }
+.account-profile-row .account-profile-forget { flex: 0 0 auto; padding: .6rem .85rem; }
+.account-profiles #account-add-profile { margin-top: .45rem; }
+.account-profiles p.account-footnote { margin: .6rem 0 0; }
+
+/* Account management and login are distinct screens. Keep the complete last
+   focused row, its text and outline inside the workspace scrollport. */
+.account-page { min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.account-page:not(.is-qr-login) { padding-bottom: 2rem; }
+.account-page.is-account-manager .account-layout { margin-top: 1rem; }
+.account-page.is-account-manager .account-card { padding: 1.25rem; }
+.account-page.is-account-manager .account-profiles { margin-top: .9rem; }
+.account-page.is-account-manager #account-profile:not(.is-hidden) { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.account-page.is-account-manager #account-profile .account-avatar { flex: 0 0 3.25rem; margin: 0; width: 3.25rem; height: 3.25rem; }
+.account-page.is-account-manager #account-profile h2, .account-page.is-account-manager #account-profile p { margin: 0; }
+.account-page.is-account-manager #account-profile #account-logout { margin-left: auto; }
+.account-page.is-account-manager .account-guest-state { margin: 0 0 .6rem; }
+.account-page.is-account-manager #account-use-guest { margin: .45rem 0 0 .45rem; }
+.account-page #account-login-back { margin-top: .8rem; }
+
+.account-page.is-account-manager.is-account-guest .account-sync-card { display: none; }

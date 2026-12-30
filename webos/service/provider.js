@@ -1097,7 +1097,7 @@
       for (var i = 0; i < options.length; i++) if (options[i].quality === requested) return options[i];
       if (!fallback) throw fail('本集不提供 ' + requested);
     }
-    var candidates = options.filter(function (option) { return option.height > 0 && option.height <= 720; });
+    var candidates = options.filter(function (option) { return option.height > 0 && option.height <= 1080; });
     if (!candidates.length) candidates = options.slice();
     return candidates.sort(function (a, b) { return a.height - b.height; })[candidates.length - 1];
   }
@@ -1106,6 +1106,8 @@
     quality = String(quality || '').trim().toUpperCase();
     if (quality === 'AUTO') quality = '';
     var suffix = quality ? ':' + quality + ':' + String(!!fallback) : '';
+    // Changing AUTO selection must not reuse a complete-file cache from the old 720P policy.
+    if (!quality || fallback) suffix += ':auto1080';
     if (contentType && contentType !== '1004') suffix += ':content_type=' + contentType;
     var token = crypto.createHash('sha256').update(String(seriesID) + ':' + String(vid) + suffix).digest('hex').slice(0, 24);
     return mode === 'range' ? crypto.createHash('sha256').update(token + ':range').digest('hex').slice(0, 24) : token;
@@ -1513,6 +1515,27 @@
     return useJob(record, false);
   }
 
+  var fmp4Busy = false;
+  function prepareFmp4(mediaPath, signal) {
+    var match = /^\/minireel-proxy\/media\/([a-f0-9]{24})\.mp4$/.exec(String(mediaPath || ''));
+    if (!match) return Promise.reject(fail('媒体路径无效', 400, 'WEBOS_FMP4_SOURCE'));
+    if (fmp4Busy) return Promise.reject(fail('媒体转换忙碌', 503, 'WEBOS_FMP4_BUSY'));
+    var token = match[1], root = ensureCacheRoot(), file = path.join(root, token, token + '.mp4');
+    if (rangeSources[token] || !fileExists(file)) return Promise.reject(fail('完整媒体尚未准备', 404, 'WEBOS_FMP4_NOT_READY'));
+    var stat;
+    try { stat = fs.lstatSync(file); if (!stat.isFile() || stat.size > 64 * 1024 * 1024 || fs.lstatSync(path.dirname(file)).isSymbolicLink()) throw new Error('invalid file'); }
+    catch (error) { return Promise.reject(fail('媒体不支持转换', 415, 'WEBOS_FMP4_SOURCE')); }
+    fmp4Busy = true;
+    var release = mediaCache.protect(token);
+    function done() { fmp4Busy = false; release(); }
+    return new Promise(function (resolve, reject) {
+      fs.readFile(file, function (error, bytes) {
+        if (error) { reject(error); return; }
+        try { audioCancel.check(signal); resolve(require('./fmp4-remux').remuxMp4ToFmp4(bytes)); } catch (error) { reject(fail('媒体格式不支持连续播放', 415, 'WEBOS_FMP4_FORMAT')); }
+      });
+    }).then(function (result) { done(); return result; }, function (error) { done(); throw error; });
+  }
+
   function prepareAudio(mediaPath, signal) {
     if (signal && signal.aborted) return Promise.reject(audioCancel.error(signal));
     var match = /^\/minireel-proxy\/media\/([a-f0-9]{24})\.mp4$/.exec(String(mediaPath || ''));
@@ -1649,6 +1672,38 @@
   function jsonResponse(res, status, payload) { var body = JSON.stringify(payload); res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS'); res.end(body); }
   function fetchHTML(target, signal, timeout) { return requestBuffer(target, 'GET', { 'User-Agent': 'Googlebot', Accept: 'text/html' }, null, 12 * 1024 * 1024, signal, timeout).then(function (response) { if (response.status < 200 || response.status >= 300) throw fail('官网 HTTP ' + response.status); return response.body.toString('utf8'); }); }
   function routerData(html) { var marker = html.indexOf('_ROUTER_DATA'); if (marker < 0) throw fail('页面缺少 _ROUTER_DATA'); var start = html.indexOf('{', marker); if (start < 0) throw fail('页面数据起点无效'); var depth = 0, string = false, escaped = false, end = start; for (; end < html.length; end++) { var c = html.charAt(end); if (string) { if (escaped) escaped = false; else if (c === '\\') escaped = true; else if (c === '"') string = false; continue; } if (c === '"') string = true; else if (c === '{' || c === '[') depth++; else if (c === '}' || c === ']') { depth--; if (!depth) break; } } try { return parseExactJSON(html.slice(start, end + 1)); } catch (error) { throw fail('页面数据解析失败'); } }
+  // Deferred detail loader is inert HTML data, never a script to execute.
+  // Decode the HTML attribute once, then the nested JSON using exact IDs.
+  function htmlAttributeText(text) {
+    var named = { quot: '"', apos: "'", amp: '&', lt: '<', gt: '>' };
+    return String(text).replace(/&(#x[0-9a-f]+|#[0-9]+|quot|apos|amp|lt|gt);/gi, function (entity, value) {
+      if (value.charAt(0) !== '#') return named[value.toLowerCase()] || entity;
+      var code = value.charAt(1).toLowerCase() === 'x' ? parseInt(value.slice(2), 16) : parseInt(value.slice(1), 10);
+      if (!(code > 0 && code <= 1114111) || code >= 55296 && code <= 57343) return entity;
+      if (code <= 65535) return String.fromCharCode(code);
+      code -= 65536;
+      return String.fromCharCode(55296 + (code >> 10), 56320 + (code & 1023));
+    });
+  }
+  function extractDeferredRecommendations(html) {
+    var tags = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, tag;
+    while ((tag = tags.exec(html))) {
+      var pattern = /\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, match, attributes = {};
+      while ((match = pattern.exec(tag[0]))) attributes[match[1].toLowerCase()] = htmlAttributeText(match[2] === undefined ? match[3] : match[2]);
+      if (attributes['data-fn-name'] !== 'mergeLoaderData' || !attributes['data-fn-args']) continue;
+      try {
+        var args = parseExactJSON(attributes['data-fn-args']);
+        if (!Array.isArray(args) || args[0] !== 'detail_page' || !Array.isArray(args[1])) continue;
+        for (var i = 0; i < args[1].length; i++) {
+          var entry = args[1][i];
+          if (!entry || entry.key !== 'recommendations' || entry.routerDataFnName !== 'p' || !Array.isArray(entry.routerDataFnArgs) || typeof entry.routerDataFnArgs[0] !== 'string') continue;
+          var data = parseExactJSON(entry.routerDataFnArgs[0]);
+          if (data && typeof data === 'object' && !Array.isArray(data) && (data.isSuccess === undefined || bool(data.isSuccess))) return data;
+        }
+      } catch (ignored) { /* A malformed optional loader does not break detail playback. */ }
+    }
+    return null;
+  }
   function findObject(value, key) { if (!value || typeof value !== 'object') return null; if (!Array.isArray(value) && value[key] && typeof value[key] === 'object' && !Array.isArray(value[key])) return value[key]; var keys = Object.keys(value); for (var i = 0; i < keys.length; i++) { var found = findObject(value[keys[i]], key); if (found) return found; } return null; }
   function findArray(value, key) { if (!value || typeof value !== 'object') return null; if (!Array.isArray(value) && Array.isArray(value[key])) return value[key]; var keys = Object.keys(value); for (var i = 0; i < keys.length; i++) { var found = findArray(value[keys[i]], key); if (found) return found; } return null; }
   // Match the Go core's HEIC alternative without changing the signed original.
@@ -1754,12 +1809,23 @@
     }).filter(Boolean);
   }
   function normalizeRelatedDramas(value, currentID) {
-    var seen = {};
-    return arraysByKeys(value, ['related_list', 'videoList', 'related', 'detail_page_more_related', 'related_video', 'rawRelatedVideo'], []).map(function (raw) {
+    var seen = Object.create(null), rows = [];
+    // Prefer the dedicated drama list, not the mixed relatedItems UI rows.
+    ['relatedDramas', 'related_list', 'videoList', 'related', 'detail_page_more_related', 'related_video', 'rawRelatedVideo'].forEach(function (key) {
+      var found = findArray(value, key);
+      if (found) rows.push.apply(rows, found);
+    });
+    return rows.map(function (raw) {
       if (raw && raw.model && typeof raw.model === 'object') raw = raw.model;
-      return normalize(raw);
+      var item = normalize(raw);
+      if (!item || item.title === '未命名短剧') return null;
+      var object = raw && raw.video_data && typeof raw.video_data === 'object' ? raw.video_data : raw;
+      if (object.playable !== undefined && !bool(object.playable) || bool(object.disable_play) || bool(object.upcoming) || item.content_type === '1007') return null;
+      var count = /^共([0-9]{1,5})集$/.exec(first(object.episode_right_text));
+      if (!item.episode_count && count) item.episode_count = Number(count[1]);
+      return item;
     }).filter(function (item) {
-      if (!item || item.series_id === currentID || seen[item.series_id]) return false;
+      if (!item || !validID(item.series_id) || /^0+$/.test(item.series_id) || item.series_id === currentID || seen[item.series_id]) return false;
       seen[item.series_id] = true;
       return true;
     });
@@ -1928,7 +1994,7 @@
     });
   }
 
-  function feedRows(cells) {
+  function feedRows(cells, allowMissingVid) {
     var items = [], seen = {};
     function append(raw, disabled, parent) {
       var value = raw && raw.video_detail || raw;
@@ -1937,7 +2003,7 @@
       item.vid = first(raw && raw.first_vid, item.vid);
       var badge = rankBadge(parent);
       if (badge) item.rank_badge = badge;
-      if (!validID(item.vid)) return;
+      if (!allowMissingVid && !validID(item.vid)) return;
       seen[item.series_id] = true; items.push(item);
     }
     function walk(rows) {
@@ -1951,7 +2017,7 @@
     walk(cells); return items;
   }
 
-  function recommend(query) {
+  function legacyRecommend(query) {
     query = query || {};
     var tab = first(query.channel, '16');
     if (['16', '36', '39', '45'].indexOf(tab) < 0) return Promise.reject(fail('推荐频道无效'));
@@ -1974,6 +2040,107 @@
     return signedJSON('/reading/bookapi/bookmall/cell/change/v', 'GET', params, null).then(function (payload) {
       var data = payload && payload.data || {}; var view = data.cell_view || {};
       return { items: feedRows(view.cell_data || []), has_more: bool(data.has_more), next_offset: number(data.next_offset), session_id: first(data.session_id), feed_cell: cell, feed_plan: plan, source: 'webos-recommend-api' };
+    });
+  }
+
+  // Same discovery protocol as the Go core. Authenticated/guest reads use the
+  // stable account adapter provided by the loopback service, never a fresh
+  // playback identity for each page.
+  function discoverRecommend(query, read) {
+    query = query || {};
+    if (typeof read !== 'function') return legacyRecommend(query); // legacy adapter for standalone tools
+    var tab = first(query.channel, '16'), offset = Number(query.offset) || 0;
+    if (['16','36','39'].indexOf(tab) < 0 || offset < 0 || offset > 100000 || Math.floor(offset) !== offset) return Promise.reject(fail('推荐分页无效'));
+    var shown = first(query.shown);
+    if (shown.length > 12000 || shown.split(',').some(function (id) { return id && (!validID(id) || id.length > 24); })) return Promise.reject(fail('推荐去重标识无效'));
+    if (tab !== '16') {
+      var scene = tab === '36' ? 'comic_series' : 'default';
+      var body = { req_scene: scene, offset: offset, limit: 24, req_type: 'only_content', need_selector_panel: false, client_req_type: 3, select_items: {genre:[tab === '36' ? 'comic_series' : 'short_play'],sort:[],gender:[],category_dim_theme:[],category_dim_role:[],category_dim_epoch:[],online_time:[],creation_status:[]}, session_id:first(query.session_id), filter_ids:shown };
+      return read('/reading/distribution/category/landpage/v/', 'POST', {}, body).then(function(payload) {
+        var data = payload && payload.data; if (!data) throw fail('推荐数据缺失');
+        var next = number(data.next_offset);
+        return {items:normalizeRows(data.video_data),has_more:bool(data.has_more) && next>offset,next_offset:next,session_id:first(data.session_id),feed_mode:'category'};
+      });
+    }
+    var mode = first(query.feed_mode), cell = first(query.feed_cell), plan = first(query.feed_plan), version = first(query.feed_version);
+    if (version.length>4096 || /[\r\n\x00]/.test(version)) return Promise.reject(fail('推荐版本标识无效'));
+    var params = {version_code:'74332',version_name:'7.4.3.32',manifest_version_code:'74332',update_version_code:'74332',bottom_tab_type:'7',landing_bottom_tab_type:'7',tab_type:'16',client_template:'7',need_personal_recommend:'1',offset:String(offset),session_id:first(query.session_id),filter_ids:shown,client_req_type:offset>0?'2':'1'};
+    var endpoint = '/reading/bookapi/bookmall/tab/v1/';
+    if (mode === 'cell') {
+      if (!validID(cell)||cell==='0'||cell.length>30||!validID(plan)||plan==='0'||plan.length>30) return Promise.reject(fail('推荐分页标识无效'));
+      endpoint = '/reading/bookapi/bookmall/cell/change/v1/';
+      params.cell_id=cell;params.plan_id=plan;params.version_tag=version;params.change_type='0';params.client_req_type='2';
+    } else if (mode && mode!=='tab') return Promise.reject(fail('推荐分页模式无效'));
+    function rawCount(cells) {
+      var count=0;
+      (cells||[]).forEach(function(row){ if (!row) return; if (row.video_detail) count++; if (Array.isArray(row.video_data)) count+=row.video_data.length; if (Array.isArray(row.cell_data)) count+=rawCount(row.cell_data); });
+      return count;
+    }
+    return read(endpoint,'GET',params,null,{signatureVersion:'7.4.3.32'}).then(function(payload){
+      var data=payload && payload.data;if (!data) throw fail('推荐数据缺失');
+      if (mode==='cell') {
+        var view=data.cell_view;if (!view) throw fail('推荐续页数据缺失');
+        var rows=Array.isArray(view.cell_data)?view.cell_data:[view], next=number(data.next_offset);
+        return {items:feedRows(rows,true),has_more:next>offset && rawCount(rows)>0,next_offset:next,session_id:first(data.session_id),feed_mode:'cell',feed_cell:cell,feed_plan:plan,feed_version:version};
+      }
+      var selected=(data.tab_item||[]).filter(function(t){return String(t.tab_type)==='16';})[0];
+      if (!selected) throw fail('推荐响应没有对应频道');
+      var cells=selected.cell_data||[], count=rawCount(cells), result={items:feedRows(cells,true),has_more:count>0,next_offset:offset+count,session_id:first(selected.session_id),feed_mode:'tab',feed_version:first(selected.version_tag)};
+      if (result.feed_version.length>4096 || /[\r\n\x00]/.test(result.feed_version)) throw fail('推荐版本标识无效');
+      if (bool(selected.bottom_unlimited) && Number(selected.client_template)===7) {
+        plan=first(selected.bookstore_id,data.bookstore_id);
+        cells.some(function(entry){cell=first(entry.cell_id_str,entry.cell_id);if (!validID(cell)||cell==='0'||cell.length>30||!validID(plan)||plan==='0'||plan.length>30) return false;
+          result.feed_mode='cell';result.feed_cell=cell;result.feed_plan=plan;result.next_offset=0;result.has_more=true;return true;
+        });
+      }
+      return result;
+    });
+  }
+
+  var recommendationRecent = null;
+  function recentRecommendationIDs(ids) {
+    var seen=Object.create(null),out=[];
+    (Array.isArray(ids)?ids:[]).slice().reverse().some(function(id){
+      if(typeof id==='string' && validID(id) && id.length<=24 && !seen[id]){seen[id]=true;out.push(id);}
+      return out.length>=540;
+    });
+    return out.reverse();
+  }
+  function recentRecommendations() {
+    if (recommendationRecent!==null) return recommendationRecent;
+    try {
+      var file=path.join(ensureDataRoot(),'recommendation-recent.json');
+      if (fs.statSync(file).size>1024*1024) throw fail('推荐去重缓存过大');
+      var parsed=readData('recommendation-recent.json',[]);
+      recommendationRecent=Array.isArray(parsed)?parsed.slice(-54).filter(function(e){return e && typeof e.scope==='string' && e.scope.length<=80;}).map(function(e){return {scope:e.scope,ids:recentRecommendationIDs(e.ids)};}):[];
+    }catch(ignored){recommendationRecent=[];}
+    return recommendationRecent;
+  }
+  function recommend(query,read,owner) {
+    if (typeof read!=='function'||typeof owner!=='string') return discoverRecommend(query,read);
+    query=Object.assign({},query||{});
+    var tab=first(query.channel,'16'), scope=owner+':'+tab;
+    if (['16','36','39'].indexOf(tab)<0 || !/^(?:guest|account:[0-9]{1,32})$/.test(owner)) return discoverRecommend(query,read);
+    var entries=recentRecommendations(), older=entries.filter(function(e){return e.scope===scope;})[0];
+    var ids=older?older.ids.slice():[];
+    query.shown=recentRecommendationIDs(ids.concat(first(query.shown).split(','))).slice(-200).join(',');
+    return discoverRecommend(query,read).then(function(result){
+      var current=recentRecommendations(), entry=current.filter(function(e){return e.scope===scope;})[0];
+      var ids=entry?entry.ids.slice():[],seen=Object.create(null);
+      ids.forEach(function(id){seen[id]=true;});
+      var fresh=(result.items||[]).filter(function(item){
+        var id=item&&item.series_id;
+        if(!validID(id)||id.length>24||seen[id])return false;
+        seen[id]=true;ids.push(id);return true;
+      });
+      if(fresh.length){
+        recommendationRecent=current.filter(function(e){return e.scope!==scope;});
+        recommendationRecent.push({scope:scope,ids:recentRecommendationIDs(ids)});
+        recommendationRecent=recommendationRecent.slice(-54);
+        try{writeData('recommendation-recent.json',recommendationRecent);}catch(ignored){}
+      }
+      result.items=fresh;
+      return result;
     });
   }
 
@@ -2133,7 +2300,10 @@
       if (drama.series_id !== seriesID) throw fail('详情返回的剧集与请求不一致', 502, 'DETAIL_IDENTITY_MISMATCH');
       drama.episodes = (drama.vid_list || []).map(function (vid, index) { var inferred = index >= drama.accessible_episode_cnt; return { index: index + 1, video_id: vid, title: '第' + (index + 1) + '集', locked: inferred, locked_inferred: inferred }; });
       var actors = normalizeSeriesActors(raw); if (!actors.length) actors = normalizeSeriesActors(router);
-      drama.actors = actors; drama.related = normalizeRelatedDramas(router, seriesID); drama.reviews = normalizeSeriesReviews(router);
+      var detailPage = findObject(router, 'detail_page') || router;
+      drama.actors = actors; drama.related = normalizeRelatedDramas(detailPage, seriesID);
+      if (!drama.related.length) drama.related = normalizeRelatedDramas(extractDeferredRecommendations(html), seriesID);
+      drama.reviews = normalizeSeriesReviews(router);
       web = drama;
     }).catch(function (error) {
       if (error.code === 'DETAIL_IDENTITY_MISMATCH') throw error;
@@ -2542,7 +2712,7 @@
   }
 
   module.exports = {
-    prepare: prepare, prepareAudio: prepareAudio, serveMedia: serveMedia, category: category,
+    prepare: prepare, prepareFmp4: prepareFmp4, prepareAudio: prepareAudio, serveMedia: serveMedia, category: category,
     recommend: recommend, newSeries: newSeries, calendar: calendar,
     rank: rank, reservationRank: reservationRank, search: search, detail: detail, seasons: seriesSeasons, nextSeason: nextSeason,
     suggestions: suggestions, searchDiscovery: searchDiscovery, actorWorks: actorWorks, engagement: engagement, discussion: discussion, replies: replies,

@@ -1,6 +1,7 @@
 package rocks.aston.hongguotv;
 
 import android.graphics.Matrix;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -27,6 +28,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.Timeline;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
@@ -65,7 +67,10 @@ final class PlayerBridge implements NativePlayerAdapter {
     private Session queuedNext;
     private long queueTransitions;
     private long nextSessionGeneration;
-    private boolean destroyed, background;
+    private boolean destroyed, background, stopped;
+    private Runnable releaseStopped;
+    private Session suspendedSession;
+    private float requestedSpeed = 1f;
     private float requestedVolume = 1f;
     private boolean requestedMuted = true;
     private float left, top, width, height;
@@ -94,6 +99,8 @@ final class PlayerBridge implements NativePlayerAdapter {
         final boolean pcmAudio;
         final boolean hardwareHevc;
         final String videoCodec;
+        final int sourceWidth, sourceHeight;
+        final boolean automaticHardwareHevc;
         final PlaybackClock clock=new PlaybackClock();
         int candidate;
         int decoderAttempt;
@@ -103,14 +110,22 @@ final class PlayerBridge implements NativePlayerAdapter {
         boolean forceSoftwareHevc;
         boolean softwareFallbackPending;
         boolean softwareDecoderInitialized;
+        boolean hardwareDecoderInitialized;
+        boolean selectedHevc;
+        boolean verifiedHardwareFailure;
         boolean queuedFrameReceived;
+        boolean manualQueueAdvance;
+        long manualPreviousPosition, manualPreviousDuration;
         String queueParentId = "";
         long queueTransitionAt;
         Session(long generation, String id, List<String> urls, Map<String,String> headers,boolean live,boolean compatibility,
-                boolean hardwareHevc,String videoCodec,boolean forceSoftwareHevc) {
+                boolean hardwareHevc,String videoCodec,int sourceWidth,int sourceHeight,boolean forceSoftwareHevc) {
             this.generation=generation;this.id=id;this.urls=urls;this.headers=headers;this.live=live;this.compatibility=compatibility;
             pcmAudio=PlaybackCodecPolicy.pcmAudio(compatibility,live,Build.VERSION.SDK_INT);
             this.hardwareHevc=hardwareHevc;this.videoCodec=videoCodec;
+            this.sourceWidth=sourceWidth;this.sourceHeight=sourceHeight;
+            this.automaticHardwareHevc=PlaybackCodecPolicy.automaticHardwareFirst(
+                    BuildConfig.VARIANT_ID,Build.VERSION.SDK_INT,compatibility);
             this.forceSoftwareHevc=forceSoftwareHevc;
             this.triedSoftwareHevcFallback=forceSoftwareHevc;
         }
@@ -120,7 +135,7 @@ final class PlayerBridge implements NativePlayerAdapter {
         portraitBackdrop=new PortraitBackdropCapture(web);
         preferences=web.getContext().getSharedPreferences("doudou_playback",Context.MODE_PRIVATE);
         diagnostic=preferences.getString("last_diagnostics","{}");
-        // Standard Android playback starts on WebView; Media3 is the bounded fallback.
+        // Native surface supports either primary route; the standard package defaults to Media3.
         surface=new SurfaceView(web.getContext());texture=null;renderView=surface;
         renderView.setFocusable(false);holder.addView(renderView,new FrameLayout.LayoutParams(-1,-1));
         holder.setVisibility(View.GONE);handler.postDelayed(progress,500);
@@ -164,6 +179,7 @@ final class PlayerBridge implements NativePlayerAdapter {
             }
             handler.post(()->{
                 if(destroyed)return;
+                suspendedSession=null;
                 discardQueuedNext(false);
                 clearTimeout();
                 // Keep the native surface and ExoPlayer alive across ordinary source
@@ -176,9 +192,9 @@ final class PlayerBridge implements NativePlayerAdapter {
                 if(videoCodec.length()>256)videoCodec="";
                 boolean rememberedSoftwareHevc="webview_media3".equals(BuildConfig.PLAYER_ENGINE)&&
                         !preferHardwareHevc&&
-                        SOFTWARE_HEVC_FALLBACK_MEMORY.shouldUseSoftware(videoCodec);
+                        SOFTWARE_HEVC_FALLBACK_MEMORY.shouldUseSoftware(videoCodec,data.optInt("video_width"),data.optInt("video_height"),SystemClock.elapsedRealtime());
                 session=new Session(++nextSessionGeneration,loadId,urls,headers,"hls".equals(data.optString("format")),
-                        "compatibility".equals(decoderMode()),preferHardwareHevc,videoCodec,rememberedSoftwareHevc);
+                        "compatibility".equals(decoderMode()),preferHardwareHevc,videoCodec,data.optInt("video_width"),data.optInt("video_height"),rememberedSoftwareHevc);
                 String diagnosticId=data.optString("diagnostic_id","");
                 if(diagnosticId.matches("[A-Za-z0-9_-]{1,120}"))session.diagnosticId=diagnosticId;
                 session.position=PlaybackStart.positionMs(data.optDouble("start_position",0),session.live);
@@ -196,11 +212,13 @@ final class PlayerBridge implements NativePlayerAdapter {
         if(destroyed||session!=target)return;
         discardQueuedNext(true);
         target.firstFrame=false;target.clock.reset();videoWidth=videoHeight=0;
+        target.selectedHevc=false;target.hardwareDecoderInitialized=false;target.softwareDecoderInitialized=false;
         if(texture!=null)texture.setTransform(new Matrix());
         else surface.setLayoutParams(new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         ExoPlayer active=ensurePlayer(target);
         if(active==null||session!=target)return;
         active.setVolume(requestedMuted ? 0 : requestedVolume);
+        active.setPlaybackParameters(new PlaybackParameters(requestedSpeed));
         active.pause();
         active.clearMediaItems();
         event(target,"buffering");
@@ -210,7 +228,7 @@ final class PlayerBridge implements NativePlayerAdapter {
             .setMimeType(target.live?MimeTypes.APPLICATION_M3U8:MimeTypes.VIDEO_MP4).build();
         active.setMediaItem(item,target.position);
         active.prepare();active.setPlayWhenReady(target.wantsPlay&&!background);
-        timeout=()->{if(session==target&&player==active&&currentMediaMatches(target)&&!target.firstFrame&&!background)retry(target,"first_frame_timeout",0);};
+        timeout=()->{if(session==target&&player==active&&currentMediaMatches(target)&&!target.firstFrame&&!background)firstFrameTimedOut(target,active);};
         handler.postDelayed(timeout,25000);
     }
 
@@ -230,7 +248,7 @@ final class PlayerBridge implements NativePlayerAdapter {
                 Session current=session;
                 JSONObject result=new JSONObject();
                 try{result.put("id",nextId);}catch(Exception ignored){}
-                boolean forceSoftware=!hardwareHevcPreferred()&&SOFTWARE_HEVC_FALLBACK_MEMORY.shouldUseSoftware(data.optString("video_codec",""));
+                boolean forceSoftware=!hardwareHevcPreferred()&&SOFTWARE_HEVC_FALLBACK_MEMORY.shouldUseSoftware(data.optString("video_codec",""),data.optInt("video_width"),data.optInt("video_height"),SystemClock.elapsedRealtime());
                 if(destroyed||background||!supportsEpisodeQueue()||current==null||!current.id.equals(parentId)||
                         !current.firstFrame||!current.wantsPlay||current.live||player==null||!currentMediaMatches(current)||
                         player.getPlaybackState()==Player.STATE_ENDED||player.getMediaItemCount()!=1||queuedNext!=null||
@@ -240,7 +258,7 @@ final class PlayerBridge implements NativePlayerAdapter {
                     send(parentId,"queue-unavailable",result);return;
                 }
                 Session next=new Session(++nextSessionGeneration,nextId,Collections.singletonList(source),current.headers,
-                        false,current.compatibility,current.hardwareHevc,data.optString("video_codec",""),forceSoftware);
+                        false,current.compatibility,current.hardwareHevc,data.optString("video_codec",""),data.optInt("video_width"),data.optInt("video_height"),forceSoftware);
                 next.queueParentId=parentId;
                 String diagnosticId=data.optString("diagnostic_id","");
                 if(diagnosticId.matches("[A-Za-z0-9_-]{1,120}"))next.diagnosticId=diagnosticId;
@@ -252,6 +270,35 @@ final class PlayerBridge implements NativePlayerAdapter {
                 }catch(Exception ignored){discardQueuedNext(false);send(parentId,"queue-unavailable",result);}
             });
         }catch(Exception ignored){}
+    }
+
+    /** Explicit D-pad next uses an acknowledged, already prepared successor only. */
+    @JavascriptInterface public void advanceQueuedNext(String parentId,String nextId) {
+        if(parentId==null||nextId==null||!parentId.matches("[A-Za-z0-9_-]{1,80}")||!nextId.matches("[A-Za-z0-9_-]{1,80}"))return;
+        handler.post(()->{
+            Session current=session,next=queuedNext;
+            ExoPlayer active=player;
+            if(destroyed||background||!supportsEpisodeQueue()||current==null||next==null||
+                    active==null||!current.id.equals(parentId)||!next.id.equals(nextId)||
+                    !next.queueParentId.equals(parentId)||!currentMediaMatches(current)||
+                    !current.firstFrame||!active.hasNextMediaItem()){
+                if(next!=null&&next.id.equals(nextId)&&next.queueParentId.equals(parentId))discardQueuedNext(false);
+                try{send(parentId,"queue-unavailable",new JSONObject().put("id",nextId));}catch(Exception ignored){}
+                return;
+            }
+            if(next.manualQueueAdvance)return;
+            next.manualQueueAdvance=true;
+            next.manualPreviousPosition=Math.max(0,active.getCurrentPosition());
+            next.manualPreviousDuration=Math.max(next.manualPreviousPosition,active.getDuration());
+            try{
+                active.seekToNextMediaItem();
+                active.play();
+            }catch(RuntimeException ignored){
+                next.manualQueueAdvance=false;
+                discardQueuedNext(false);
+                try{send(parentId,"queue-unavailable",new JSONObject().put("id",nextId));}catch(Exception ignoredSend){}
+            }
+        });
     }
 
     @JavascriptInterface public void cancelQueuedNext(String parentId,String nextId) {
@@ -273,7 +320,7 @@ final class PlayerBridge implements NativePlayerAdapter {
         // this handler. Preserve that boundary so JS can defer/recover it;
         // otherwise backgrounding at this instant strands the old session.
         if(player!=null&&player.getCurrentMediaItem()!=null&&mediaId(old).equals(player.getCurrentMediaItem().mediaId)){
-            advanceQueuedNext(player,player.getCurrentMediaItem(),Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);
+            advanceQueuedNext(player,player.getCurrentMediaItem(),old.manualQueueAdvance?Player.MEDIA_ITEM_TRANSITION_REASON_SEEK:Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);
             return;
         }
         queuedNext=null;
@@ -288,19 +335,25 @@ final class PlayerBridge implements NativePlayerAdapter {
         Session next=queuedNext,current=session;
         if(destroyed||player!=active||next==null||current==null||item==null||
                 !next.queueParentId.equals(current.id)||!mediaId(next).equals(item.mediaId))return;
-        boolean automatic=!background&&supportsEpisodeQueue()&&reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO;
-        if(!automatic)active.pause();
+        boolean eligible=!background&&supportsEpisodeQueue();
+        boolean automatic=eligible&&reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO;
+        boolean manual=eligible&&reason==Player.MEDIA_ITEM_TRANSITION_REASON_SEEK&&next.manualQueueAdvance;
+        if(!automatic&&!manual)active.pause();
         clearTimeout();queuedNext=null;
-        next.wantsPlay=current.wantsPlay;
+        next.wantsPlay=manual||current.wantsPlay;
         next.queueTransitionAt=SystemClock.elapsedRealtime();
         session=next;diagnosticFields=new JSONObject();queueTransitions++;
-        try{send(current.id,"queue-transition",new JSONObject().put("id",next.id).put("automatic",automatic));}catch(Exception ignored){}
+        try{
+            JSONObject boundary=new JSONObject().put("id",next.id).put("automatic",automatic).put("manual",manual);
+            if(manual)boundary.put("previous_position_ms",next.manualPreviousPosition).put("previous_duration_ms",next.manualPreviousDuration);
+            send(current.id,"queue-transition",boundary);
+        }catch(Exception ignored){}
         // Retire the finished item as soon as the successor owns playback.
         int index=active.getCurrentMediaItemIndex();
         if(index>0)active.removeMediaItems(0,index);
         if(next.queuedFrameReceived)renderedFirstFrame(active,next);
         if(next.firstFrame)return;
-        timeout=()->{if(session==next&&player==active&&!next.firstFrame&&!background)retry(next,"first_frame_timeout",0);};
+        timeout=()->{if(session==next&&player==active&&!next.firstFrame&&!background)firstFrameTimedOut(next,active);};
         handler.postDelayed(timeout,25000);
     }
     private ExoPlayer ensurePlayer(Session target) {
@@ -317,11 +370,14 @@ final class PlayerBridge implements NativePlayerAdapter {
                     if(PlaybackCodecPolicy.excludesDecoderForSoftwareHevc(
                             configuredTarget.forceSoftwareHevc, mime, info.name))continue;
                     if(PlaybackCodecPolicy.allowsInMode(mime,info.name,configuredTarget.compatibility||configuredTarget.pcmAudio&&"audio/mp4a-latm".equals(mime))) {
-                        if(PlaybackCodecPolicy.platformSoftware(info.name)) software.add(info); else hardware.add(info);
+                        if(PlaybackCodecPolicy.platformSoftware(info.name)||
+                                configuredTarget.automaticHardwareHevc&&MimeTypes.VIDEO_H265.equals(mime)&&!info.hardwareAccelerated)
+                            software.add(info);
+                        else hardware.add(info);
                     }
                 }
                 return PlaybackCodecPolicy.decoderOrder(mime,Build.VERSION.SDK_INT,
-                        configuredTarget.hardwareHevc,hardware,software);
+                        configuredTarget.hardwareHevc||configuredTarget.automaticHardwareHevc&&!configuredTarget.forceSoftwareHevc,hardware,software);
             };
         DefaultRenderersFactory renderers=PlayerRendererPolicy.create(web.getContext(),
                 configuredTarget.forceSoftwareHevc, configuredTarget.pcmAudio, selector);
@@ -333,6 +389,16 @@ final class PlayerBridge implements NativePlayerAdapter {
             builder.setLoadControl(new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(3000,10000,750,1500)
                 .setBackBuffer(0,false).build());
+        }else{
+            ActivityManager memory=(ActivityManager)web.getContext().getSystemService(Context.ACTIVITY_SERVICE);
+            boolean lowRam=memory==null||memory.isLowRamDevice();
+            int heapMiB=memory==null?128:memory.getMemoryClass();
+            builder.setLoadControl(new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(PlaybackMemoryPolicy.MIN_BUFFER_MS,PlaybackMemoryPolicy.MAX_BUFFER_MS,
+                    PlaybackMemoryPolicy.START_BUFFER_MS,PlaybackMemoryPolicy.RESUME_BUFFER_MS)
+                .setBackBuffer(PlaybackMemoryPolicy.backBufferMs(lowRam,heapMiB),true)
+                .setTargetBufferBytes(PlaybackMemoryPolicy.targetBytes(lowRam,heapMiB))
+                .setPrioritizeTimeOverSizeThresholds(false).build());
         }
         ExoPlayer active=builder.build();
         player=active;playerCompatibility=target.compatibility;playerPcmAudio=target.pcmAudio;playerLive=target.live;playerForceSoftwareHevc=target.forceSoftwareHevc;playerHardwareHevc=target.hardwareHevc;playerHeaders=new HashMap<>(target.headers);
@@ -346,8 +412,10 @@ final class PlayerBridge implements NativePlayerAdapter {
                 try{
                     diagnosticFields.put(field,name);
                     Format video=active.getVideoFormat();
-                    if("video_decoder".equals(field)&&configuredTarget.forceSoftwareHevc&&
-                            PlaybackCodecPolicy.platformSoftware(name)) current.softwareDecoderInitialized=true;
+                    if("video_decoder".equals(field)){
+                        current.softwareDecoderInitialized=PlaybackCodecPolicy.platformSoftware(name);
+                        current.hardwareDecoderInitialized=!current.softwareDecoderInitialized;
+                    }
                     if("video_decoder".equals(field)&&configuredTarget.forceSoftwareHevc&&video!=null
                             &&MimeTypes.VIDEO_H265.equals(video.sampleMimeType)&&PlaybackCodecPolicy.platformSoftware(name)){
                         diagnosticFields.put("hevc_software_retry","initialized");
@@ -379,17 +447,24 @@ final class PlayerBridge implements NativePlayerAdapter {
             @Override public void onMediaItemTransition(MediaItem item,int reason){advanceQueuedNext(active,item,reason);}
             @Override public void onTracksChanged(Tracks tracks){
                 Session current=session;
-                if(current())recordTrackDiagnostics(current,tracks);
+                if(current()){
+                    recordTrackDiagnostics(current,tracks);
+                    current.selectedHevc=selectedHevc(tracks,false);
+                }
                 if(current()&&!tracks.getGroups().isEmpty()&&!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)){
+                    if(current.automaticHardwareHevc&&selectedHevc(tracks,true)){
+                        current.selectedHevc=true;
+                        if(PlaybackCodecPolicy.shouldRetryModernHevc(true,true,current.firstFrame,
+                                current.triedSoftwareHevcFallback,current.softwareDecoderInitialized,true)&&retrySoftwareHevc(current,false))return;
+                    }
                     fail(current,"decoder",PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED);
                     return;
                 }
-                // v0.2.136: retry selected over-capability HEVC with a system
-                // software decoder only when the device advertises one.
-                // Only trigger if we haven't rendered first frame yet (to avoid interrupting working playback)
-                if(current()&&PlaybackCodecPolicy.shouldRetryHevcSoftwareFallback(
+                // Keep the legacy/compatibility policy, but a modern vendor
+                // decoder must actually fail, not merely advertise a level mismatch.
+                if(current()&&!current.automaticHardwareHevc&&PlaybackCodecPolicy.shouldRetryHevcSoftwareFallback(
                         hasExceedsCapabilitiesHevc(tracks), current.firstFrame, current.triedSoftwareHevcFallback, current.hardwareHevc)){
-                    retrySoftwareHevc(current);
+                    retrySoftwareHevc(current,false);
                 }
             }
             @Override public void onVideoSizeChanged(VideoSize size){if(current()){videoWidth=size.width;videoHeight=size.height;pixelRatio=size.pixelWidthHeightRatio;fit();}}
@@ -412,21 +487,26 @@ final class PlayerBridge implements NativePlayerAdapter {
                 if(!current())return;
                 Session current=session;
                 String kind=PlaybackCodecPolicy.failureKind(error.errorCode);
-                if("decoder".equals(kind))fail(current,kind,error.errorCode);else retry(current,kind,error.errorCode);
+                if("decoder".equals(kind)){
+                    Format failedFormat=error instanceof ExoPlaybackException?((ExoPlaybackException)error).rendererFormat:null;
+                    boolean hevcFailure=failedFormat!=null&&MimeTypes.VIDEO_H265.equals(failedFormat.sampleMimeType);
+                    if(hevcFailure)current.selectedHevc=true;
+                    if(!hevcFailure||!tryModernSoftwareHevc(current,true))fail(current,kind,error.errorCode);
+                }else retry(current,kind,error.errorCode);
             }
         });
         return active;
     }
     private void renderedFirstFrame(ExoPlayer active,Session current){
         if(destroyed||session!=current||player!=active||!currentMediaMatches(current))return;current.firstFrame=true;clearTimeout();
-        if(current.softwareFallbackPending&&current.softwareDecoderInitialized&&
+        if(current.softwareFallbackPending&&current.verifiedHardwareFailure&&current.softwareDecoderInitialized&&
                 "webview_media3".equals(BuildConfig.PLAYER_ENGINE)){
             Format video=active.getVideoFormat();
             if(video!=null&&MimeTypes.VIDEO_H265.equals(video.sampleMimeType)){
                 String actualCodec=video.codecs;
-                if(actualCodec==null||actualCodec.trim().isEmpty())actualCodec="hvc1";
-                if(SOFTWARE_HEVC_FALLBACK_MEMORY.rememberSuccessfulFallback(current.videoCodec,actualCodec))
-                    current.softwareFallbackPending=false;
+                if(current.sourceWidth==video.width&&current.sourceHeight==video.height)
+                    SOFTWARE_HEVC_FALLBACK_MEMORY.rememberSuccessfulFallback(current.videoCodec,actualCodec,video.width,video.height,SystemClock.elapsedRealtime());
+                current.softwareFallbackPending=false;
             }
         }
         JSONObject frame = new JSONObject();
@@ -484,22 +564,45 @@ final class PlayerBridge implements NativePlayerAdapter {
         }
         return false;
     }
-    private void retrySoftwareHevc(Session target){
-        if(session!=target||destroyed||target.triedSoftwareHevcFallback||target.hardwareHevc)return;
-        boolean hasSoftwareHevc=false;
+    private boolean selectedHevc(Tracks tracks,boolean includeUnselected){
+        for(Tracks.Group group:tracks.getGroups()){
+            if(group.getType()!=C.TRACK_TYPE_VIDEO)continue;
+            for(int i=0;i<group.length;i++){
+                if((includeUnselected||group.isTrackSelected(i))&&
+                        MimeTypes.VIDEO_H265.equals(group.getTrackFormat(i).sampleMimeType))return true;
+            }
+        }
+        return false;
+    }
+    private void firstFrameTimedOut(Session target,ExoPlayer active){
+        // A slow network/preparation alone is not evidence of a broken decoder.
+        boolean decoderHadData=active.getPlaybackState()==Player.STATE_READY||
+                active.getBufferedPosition()-active.getCurrentPosition()>=2000;
+        if(!tryModernSoftwareHevc(target,target.hardwareDecoderInitialized&&decoderHadData))
+            retry(target,"first_frame_timeout",0);
+    }
+    private boolean tryModernSoftwareHevc(Session target,boolean actualFailure){
+        if(!PlaybackCodecPolicy.shouldRetryModernHevc(target.automaticHardwareHevc,target.selectedHevc,
+                target.firstFrame,target.triedSoftwareHevcFallback,target.softwareDecoderInitialized,actualFailure))return false;
+        return retrySoftwareHevc(target,true);
+    }
+    private boolean retrySoftwareHevc(Session target,boolean verifiedFailure){
+        if(session!=target||destroyed||target.triedSoftwareHevcFallback||target.hardwareHevc)return false;
+        boolean hasSoftwareHevc=false,hasHardwareHevc=false;
         try{
             for(MediaCodecInfo info:MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265,false,false)){
-                if(PlaybackCodecPolicy.platformSoftware(info.name)){
-                    hasSoftwareHevc=true;
-                    break;
-                }
+                if(PlaybackCodecPolicy.platformSoftware(info.name))hasSoftwareHevc=true;
+                else if(info.hardwareAccelerated)hasHardwareHevc=true;
             }
         }catch(Exception ignored){}
-        if(!hasSoftwareHevc)return;
+        // If the modern selector had no hardware choice, it already exposed
+        // software. Do not retry the same decoder in disguise.
+        if(!hasSoftwareHevc||target.automaticHardwareHevc&&!hasHardwareHevc)return false;
         clearTimeout();
         target.triedSoftwareHevcFallback=true;
         target.forceSoftwareHevc=true;
         target.softwareFallbackPending=true;
+        target.verifiedHardwareFailure=verifiedFailure;
         target.decoderAttempt++;
         if(player!=null&&!target.live)target.position=Math.max(target.position,Math.max(0,player.getCurrentPosition()));
         // Drop data from the hardware attempt; video_decoder is populated only
@@ -512,6 +615,7 @@ final class PlayerBridge implements NativePlayerAdapter {
         }catch(Exception ignored){}
         // Restart with software HEVC only
         startCandidate(target);
+        return true;
     }
     private static String supportName(int support){
         switch(support){
@@ -535,7 +639,14 @@ final class PlayerBridge implements NativePlayerAdapter {
     private void retry(Session target,String kind,int code){
         clearTimeout();if(session!=target)return;
         if(player!=null&&target.firstFrame&&!target.live)target.position=Math.max(0,player.getCurrentPosition());
-        if(++target.candidate<target.urls.size())startCandidate(target);
+        if(++target.candidate<target.urls.size()){
+            // A different candidate must get its own hardware attempt.
+            if(target.automaticHardwareHevc){
+                target.forceSoftwareHevc=false;target.triedSoftwareHevcFallback=false;
+                target.softwareFallbackPending=false;target.verifiedHardwareFailure=false;
+            }
+            startCandidate(target);
+        }
         else fail(target,kind,code);
     }
     private void fail(Session target,String kind,int code){
@@ -549,9 +660,10 @@ final class PlayerBridge implements NativePlayerAdapter {
             web.evaluateJavascript("window.HongguoNativePlayback&&window.HongguoNativePlayback.event("+JSONObject.quote(target.id)+",\"error\","+detail.toString()+")",null);
         }catch(Exception ignored){event(target,"error");}
     }
-    @JavascriptInterface public void begin(String id){handler.post(()->{if(!destroyed){releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);}});}
+    @JavascriptInterface public void begin(String id){handler.post(()->{if(!destroyed){suspendedSession=null;releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);}});}
     @JavascriptInterface public void beginPreservingPlayer(String id){handler.post(()->{
         if(destroyed)return;
+        suspendedSession=null;
         discardQueuedNext(true);
         boolean primary=PlayerRendererPolicy.primaryPlayback()||
                 PlaybackRoutePreferencePolicy.primary(engine(),isAvailable(),playbackMode());
@@ -568,11 +680,11 @@ final class PlayerBridge implements NativePlayerAdapter {
             holder.setVisibility(View.GONE);
         }
     });}
-    @JavascriptInterface public void stop(){handler.post(()->{releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);});}
+    @JavascriptInterface public void stop(){handler.post(()->{suspendedSession=null;releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);});}
     @JavascriptInterface public void pause(){handler.post(()->{if(session!=null){session.clock.reset();session.wantsPlay=false;clearTimeout();if(player!=null)player.pause();if(session.firstFrame)event(session,"paused");}});}
     @JavascriptInterface public void setSpeed(double speed){
         if(Double.isNaN(speed)||Double.isInfinite(speed)||speed<=0||speed>4)return;
-        handler.post(()->{if(player!=null)player.setPlaybackParameters(new PlaybackParameters((float)speed));});
+        handler.post(()->{requestedSpeed=(float)speed;if(player!=null)player.setPlaybackParameters(new PlaybackParameters(requestedSpeed));});
     }
     @JavascriptInterface public void setVolume(double volume, boolean muted){
         if(Double.isNaN(volume)||Double.isInfinite(volume))return;
@@ -615,6 +727,7 @@ final class PlayerBridge implements NativePlayerAdapter {
                 .put("first_frame",target.firstFrame).put("width",videoWidth).put("height",videoHeight);
             diagnosticFields.put("queue_transitions",queueTransitions).put("next_queued",queuedNext!=null);
             if(supportsHardwareHevcPreference())diagnosticFields.put("hevc_hardware_preferred",target.hardwareHevc);
+            if(target.automaticHardwareHevc)diagnosticFields.put("hevc_auto_hardware_first",true);
             if(PlaybackBounds.visible(holder.getWidth(),holder.getHeight())&&holder.getVisibility()==View.VISIBLE)
                 diagnosticFields.put("view_width",holder.getWidth()).put("view_height",holder.getHeight())
                     .put("render_width",renderView.getWidth()).put("render_height",renderView.getHeight());
@@ -631,8 +744,11 @@ final class PlayerBridge implements NativePlayerAdapter {
     @JavascriptInterface public boolean supportsPlaybackMode(){
         return PlaybackRoutePreferencePolicy.supported(engine(),isAvailable());
     }
+    @JavascriptInterface public String defaultPlaybackMode(){
+        return PlaybackRoutePreferencePolicy.defaultMode(BuildConfig.VARIANT_ID);
+    }
     @JavascriptInterface public String playbackMode(){
-        return PlaybackRoutePreferencePolicy.normalize(preferences.getString("playback_route","auto"));
+        return PlaybackRoutePreferencePolicy.normalize(preferences.getString("playback_route",null), BuildConfig.VARIANT_ID);
     }
     @JavascriptInterface public void setPlaybackMode(String mode){
         if(!supportsPlaybackMode()||!PlaybackRoutePreferencePolicy.valid(mode))
@@ -679,9 +795,60 @@ final class PlayerBridge implements NativePlayerAdapter {
     }
     private void clearTimeout(){if(timeout!=null){handler.removeCallbacks(timeout);timeout=null;}}
     private void releasePlayer(){discardQueuedNext(true);clearTimeout();ExoPlayer old=player;player=null;playerHeaders=Collections.emptyMap();playerCompatibility=false;playerPcmAudio=false;playerLive=false;playerForceSoftwareHevc=false;playerHardwareHevc=false;if(old!=null){old.setVolume(0);if(surface!=null)old.clearVideoSurfaceView(surface);else old.clearVideoTextureView(texture);old.release();}}
-    public void onPause(){background=true;discardQueuedNext(true);clearTimeout();if(session!=null)session.clock.reset();if(player!=null)player.pause();markInactive();}
-    public void onResume(){background=false;if(session!=null&&player!=null&&session.wantsPlay){
+    private void cancelStoppedRelease(){
+        if(releaseStopped!=null){handler.removeCallbacks(releaseStopped);releaseStopped=null;}
+    }
+    private void saveNativePosition(Session target,ExoPlayer active){
+        if(target==null||active==null||target.live||!target.firstFrame||!currentMediaMatches(target))return;
+        target.position=Math.max(0,active.getCurrentPosition());
+        // Send the final exact position before app.js saves its background checkpoint.
+        web.evaluateJavascript("window.HongguoNativePlayback&&window.HongguoNativePlayback.progress("+JSONObject.quote(target.id)+","+target.position+","+Math.max(0,active.getDuration())+")",null);
+    }
+    public void onPause(){
+        background=true;discardQueuedNext(true);clearTimeout();
+        if(session!=null){session.clock.reset();saveNativePosition(session,player);}
+        if(player!=null)player.pause();markInactive();
+    }
+    public void onStop(){
+        stopped=true;cancelStoppedRelease();
+        final Session target=session;final ExoPlayer active=player;
+        if(active==null)return;
+        if(target==null){releasePlayer();holder.setVisibility(View.GONE);return;}
+        releaseStopped=()->{
+            releaseStopped=null;
+            if(!PlaybackMemoryPolicy.mayReleaseStopped(stopped&&background,destroyed,session==target&&player==active,queuedNext!=null))return;
+            // Keep the existing end/transition policy intact. Only stable,
+            // already presented VOD has a trustworthy position to rehydrate.
+            if(target.live||!target.firstFrame||active.getPlaybackState()==Player.STATE_ENDED||
+                    active.getPlaybackState()==Player.STATE_IDLE||!currentMediaMatches(target))return;
+            saveNativePosition(target,active);
+            requestedSpeed=active.getPlaybackParameters().speed;
+            suspendedSession=target;
+            releasePlayer();markInactive();
+        };
+        handler.postDelayed(releaseStopped,PlaybackMemoryPolicy.BACKGROUND_GRACE_MS);
+    }
+    public void onTrimMemory(int level){
+        if(!PlaybackMemoryPolicy.trimSpeculation(level))return;
+        // A requested or already crossed boundary belongs to the foreground
+        // user, not speculative cache. discardQueuedNext fences races itself.
+        if(queuedNext!=null&&!queuedNext.manualQueueAdvance)discardQueuedNext(true);
+        if(session==null&&player!=null){releasePlayer();holder.setVisibility(View.GONE);}
+    }
+    public void onResume(){
+        stopped=false;cancelStoppedRelease();background=false;
+        Session suspended=suspendedSession;suspendedSession=null;
+        if(suspended!=null&&session==suspended&&player==null){
+            // Recreate the same JS load identity and seek checkpoint. A
+            // background pause is not permission to start playing again.
+            if(!preferences.edit().putBoolean("playback_active",Build.VERSION.SDK_INT<=23&&!suspended.live).commit()){fail(suspended,"settings",0);return;}
+            holder.setVisibility(View.VISIBLE);
+            startCandidate(suspended);
+            if(!suspended.wantsPlay)markInactive();
+            return;
+        }
+        if(session!=null&&player!=null&&session.wantsPlay){
         if(!preferences.edit().putBoolean("playback_active",Build.VERSION.SDK_INT<=23&&!session.live).commit()){fail(session,"settings",0);return;}
         player.play();if(!session.firstFrame){Session target=session;ExoPlayer active=player;timeout=()->{if(session==target&&player==active&&!target.firstFrame)retry(target,"first_frame_timeout",0);};handler.postDelayed(timeout,25000);}}}
-    public void destroy(){destroyed=true;portraitBackdrop.close();handler.removeCallbacksAndMessages(null);releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);}
+    public void destroy(){destroyed=true;cancelStoppedRelease();suspendedSession=null;portraitBackdrop.close();handler.removeCallbacksAndMessages(null);releasePlayer();markInactive();session=null;holder.setVisibility(View.GONE);}
 }

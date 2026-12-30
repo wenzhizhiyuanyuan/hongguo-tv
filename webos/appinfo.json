@@ -1,6 +1,6 @@
 {
   "id": "com.aston314.hongguo.webos",
-  "version": "0.2.206",
+  "version": "0.2.212",
   "vendor": "aston314",
   "type": "web",
   "main": "index.html",
@@ -8,7 +8,7 @@
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "resolution": "1280x720",
-  "iconColor": "#DB411E",
+  "iconColor": "#101014",
   "bgColor": "#101014",
   "disableBackHistoryAPI": true,
   "handlesRelaunch": false,

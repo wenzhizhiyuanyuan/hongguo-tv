@@ -38,6 +38,7 @@ type server struct {
 	numberInputs         *numberInputManager
 	phoneSearches        *phoneSearchManager
 	searchHistoryStore   *searchHistoryStore
+	recommendationRecent *recommendationRecentStore
 	searchDiscoveryCache searchDiscoveryCache
 	announcementsService *announcementService
 }
@@ -94,6 +95,7 @@ func main() {
 	}()
 	s.repair.check()
 	s.watchStatisticsStore = &watchStatisticsStore{dir: *dataDir}
+	s.recommendationRecent = newRecommendationRecentStore(*dataDir)
 	if err := initPlaybackCustomDevice(filepath.Join(*dataDir, "playback-custom-device.json")); err != nil {
 		log.Printf("prepare custom playback device: %v", err)
 	}
@@ -153,6 +155,7 @@ func main() {
 	mux.HandleFunc("/api/v1/play/info", s.playInfo)
 	mux.HandleFunc("/api/v1/PlayInfo", s.playInfo)
 	mux.HandleFunc("/api/v1/playback/repair", s.playbackRepair)
+	mux.HandleFunc("/api/v1/playback/media-cache", s.mediaCache)
 	mux.HandleFunc("/api/v1/playback/custom-device", s.playbackCustomDevice)
 	// The TV APK owns the MiniReel resolver and media cache.  These routes are
 	// served by the same process so the UI never needs a second playback host.
@@ -382,6 +385,19 @@ func (s *server) follow(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
+		if id := q.Get("series_id"); id != "" {
+			if !validID(id) {
+				writeError(w, http.StatusBadRequest, "追更项目无效")
+				return
+			}
+			value, known := client.followMembership(r.Context(), id)
+			if !s.accounts.sameGeneration(generation) {
+				writeError(w, http.StatusConflict, errAccountChanged.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"known": known, "following_update": value}})
+			return
+		}
 		result, err := client.FollowUpdates(r.Context(), q)
 		if !s.accounts.sameGeneration(generation) {
 			writeError(w, http.StatusConflict, errAccountChanged.Error())
@@ -406,21 +422,19 @@ func (s *server) follow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "追更参数无效")
 		return
 	}
-	client, generation, err := s.accounts.listClient(true)
+	err := s.accounts.changeFollow(r.Context(), body.SeriesID, *body.Enabled)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
+		status := http.StatusBadGateway
+		if errors.Is(err, errListLogin) {
+			status = http.StatusUnauthorized
+		}
+		if errors.Is(err, errAccountChanged) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
 		return
 	}
-	err = client.SetFollowUpdate(r.Context(), body.SeriesID, *body.Enabled)
-	if !s.accounts.sameGeneration(generation) {
-		writeError(w, http.StatusConflict, errAccountChanged.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "following_update": *body.Enabled})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "following_update": *body.Enabled, "confirmed": true})
 }
 
 func (s *server) playInfo(w http.ResponseWriter, r *http.Request) {

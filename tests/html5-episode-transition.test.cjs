@@ -75,7 +75,7 @@ function fixture({ webos = false } = {}) {
     nativePlaybackActive() { return false; },
     isNativeMedia3PlaybackActive() { return false; },
   });
-  vm.runInContext(between('  function clearEpisodeCover(', '  function layoutLastPlaybackFrame'), context);
+  vm.runInContext(between('  function clearPreparedTransitionHold(', '  function layoutLastPlaybackFrame'), context);
   vm.runInContext(between('  function finishPlaybackPreparation(', '  function markPlaybackStarted'), context);
   return { context, hero, cover, canvas, imageInstances, playback, timers };
 }
@@ -120,4 +120,23 @@ test('webOS keeps its existing cover release path', async () => {
   assert.equal(fixtureState.timers.length, 0);
   assert.equal(fixtureState.hero.classList.contains('is-episode-cover'), false);
   assert.equal(fixtureState.hero.classList.contains('is-preparing-video'), false);
+});
+
+
+test('exact prepared HTML5 holds the previous canvas through the compositor delay, then removes both layers atomically', async () => {
+  const f = fixture();
+  f.context.setEpisodeCover({ series_id: 'series-1', vid: 'vid-2' }, { episode_cover: 'next.jpg' });
+  f.imageInstances[0].onload();
+  f.hero.__preparedTransitionHold = { generation: 4, path: '/media/episode-2.mp4', timer: null };
+  f.hero.classList.add('is-prepared-transition-hold');
+  f.context.finishPlaybackPreparation(f.playback);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.timers[0].delay, 100);
+  assert.equal(f.hero.classList.contains('is-native-frame-revealing'), false);
+  assert.equal(f.canvas.classList.contains('is-visible'), true);
+  assert.equal(f.hero.classList.contains('is-preparing-video'), true);
+  f.timers[0].fn();
+  assert.equal(f.hero.classList.contains('is-prepared-transition-hold'), false);
+  assert.equal(f.canvas.classList.contains('is-visible'), false);
+  assert.equal(f.hero.classList.contains('is-preparing-video'), false);
 });
