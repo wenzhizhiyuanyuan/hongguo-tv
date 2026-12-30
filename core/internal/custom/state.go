@@ -137,20 +137,19 @@ func (s *runtimeState) recentLogs() []string {
 
 // ---- 白名单 ----
 
-// whitelistEntry 描述一个受控上游接口；DefaultNative 为该接口的外置签名默认开关。
+// whitelistEntry 描述一个受控上游接口；两条接口统一跟随外置签名总开关。
 type whitelistEntry struct {
-	Path          string
-	Hosts         []string
-	DefaultNative bool
+	Path  string
+	Hosts []string
 }
 
-// whitelistEntries 顺序即调试设置页展示顺序。
-// 实测：仅 video_detail/v1 与 video_tab 两条外置签名有效，默认开；preload/v1、
-// multi_video_detail/player/v1、multi_video_model/v1/ 与 multi_video_model/player/v1
-// 四条实测外置签名不可用，已移出白名单，固定走内置签名并原样透传。
+// whitelistEntries 顺序即偏好诊断的展示顺序。
+// 实测：仅 video_detail/v1 与 video_tab 两条外置签名有效，统一受 nativeEnabled 总开关控制；
+// preload/v1、multi_video_detail/player/v1、multi_video_model/v1/ 与
+// multi_video_model/player/v1 四条实测外置签名不可用，已移出白名单，固定走内置签名并原样透传。
 var whitelistEntries = []whitelistEntry{
-	{Path: "/novel/player/video_detail/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
-	{Path: "/reading/bookapi/video_tab/multi_video_model/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}, DefaultNative: true},
+	{Path: "/novel/player/video_detail/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
+	{Path: "/reading/bookapi/video_tab/multi_video_model/v1/", Hosts: []string{"api5-normal-sinfonlineb.fqnovel.com"}},
 }
 
 // whitelist 按上游 URL 的 host + path 精确匹配（忽略 scheme）。

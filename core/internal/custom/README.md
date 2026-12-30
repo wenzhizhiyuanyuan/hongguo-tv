@@ -12,8 +12,8 @@
 
 ## 行为概述
 
-- 只处理实测外置签名有效的 2 个上游接口（见下方白名单），
-  其它请求**原样透传**（不读 body、不缓冲响应）。
+- 只处理实测外置签名有效的 2 个上游接口（见下方白名单），两条统一跟随
+  `nativeEnabled` 总开关，不设接口级开关；其它请求**原样透传**（不读 body、不缓冲响应）。
 - **A（默认，内置 Go 签名）优先**：A 请求用原 headers 发送；仅当白名单请求返回
   HTTP 200 且正文为空时，才切到 **B（Unicorn 跑官方 `libmetasec_ml.so` 的真签名 +
   mssdk 令牌）** 重签重发。
@@ -65,10 +65,10 @@ Go 导入路径：`github.com/aston314/hongguo-tv/core/internal/custom` 与
 
 ## 白名单（host + path 精确匹配，忽略 scheme）
 
-| # | host | path | 外置签名默认 |
-|---|---|---|---|
-| 1 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/video_detail/v1/` | 开 |
-| 2 | `api5-normal-sinfonlineb.fqnovel.com` | `/reading/bookapi/video_tab/multi_video_model/v1/` | 开 |
+| # | host | path |
+|---|---|---|
+| 1 | `api5-normal-sinfonlineb.fqnovel.com` | `/novel/player/video_detail/v1/` |
+| 2 | `api5-normal-sinfonlineb.fqnovel.com` | `/reading/bookapi/video_tab/multi_video_model/v1/` |
 
 其余 4 条曾纳入白名单的接口（`multi_video_detail/preload/v1`、`multi_video_detail/player/v1`、
 `multi_video_model/v1/`、`multi_video_model/player/v1`）实测外置签名不可用，已移出白名单，
@@ -97,6 +97,8 @@ Go 导入路径：`github.com/aston314/hongguo-tv/core/internal/custom` 与
  "lastSessionRefreshAt":"","emptyBuiltin":0,"emptyNative":0,"resignErrors":0,
  "version":"customsign-1","recent":["[customsign] ... 最近 50 条"]}
 ```
+
+`POST /api/v1/debug/signer` 接受 `{"nativeEnabled": true|false}`，统一开关上述两条接口的外置签名，并持久化到 `<core data-dir>/custom-signer.json`。
 
 ## 如何回滚
 

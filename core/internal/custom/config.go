@@ -102,33 +102,25 @@ func (s *runtimeState) setDataDir(dir string) {
 	s.configMu.Unlock()
 }
 
-// ---- 外置签名开关（全局 + 按接口），持久化到 <core data-dir>/custom-signer.json ----
+// ---- 外置签名总开关，持久化到 <core data-dir>/custom-signer.json ----
 
 const signerConfigFile = "custom-signer.json"
 
-// signerConfig 是调试设置页可改的配置：总开关与各上游接口是否允许使用外置签名。
+// signerConfig 是设置页可改的配置：白名单接口统一跟随 NativeEnabled。
 type signerConfig struct {
-	NativeEnabled bool            `json:"nativeEnabled"`
-	Interfaces    map[string]bool `json:"interfaces"`
+	NativeEnabled bool `json:"nativeEnabled"`
 }
 
 func defaultSignerConfig() signerConfig {
-	cfg := signerConfig{NativeEnabled: true, Interfaces: map[string]bool{}}
-	for _, entry := range whitelistEntries {
-		cfg.Interfaces[entry.Path] = entry.DefaultNative
-	}
-	return cfg
+	return signerConfig{NativeEnabled: true}
 }
 
 func copySignerConfig(cfg signerConfig) signerConfig {
-	out := signerConfig{NativeEnabled: cfg.NativeEnabled, Interfaces: make(map[string]bool, len(cfg.Interfaces))}
-	for path, enabled := range cfg.Interfaces {
-		out.Interfaces[path] = enabled
-	}
-	return out
+	return signerConfig{NativeEnabled: cfg.NativeEnabled}
 }
 
 // ensureConfigLoaded 只加载一次配置；缺失或损坏时回落默认值。
+// 旧配置文件里的 interfaces 字段忽略即可，不迁移、不写回。
 func (s *runtimeState) ensureConfigLoaded() {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
@@ -141,18 +133,10 @@ func (s *runtimeState) ensureConfigLoaded() {
 		data, err := os.ReadFile(filepath.Join(dir, signerConfigFile))
 		if err == nil {
 			var stored struct {
-				NativeEnabled *bool           `json:"nativeEnabled"`
-				Interfaces    map[string]bool `json:"interfaces"`
+				NativeEnabled *bool `json:"nativeEnabled"`
 			}
-			if json.Unmarshal(data, &stored) == nil {
-				if stored.NativeEnabled != nil {
-					cfg.NativeEnabled = *stored.NativeEnabled
-				}
-				for path, enabled := range stored.Interfaces {
-					if knownWhitelistPath(path) {
-						cfg.Interfaces[path] = enabled
-					}
-				}
+			if json.Unmarshal(data, &stored) == nil && stored.NativeEnabled != nil {
+				cfg.NativeEnabled = *stored.NativeEnabled
 			}
 		} else if !os.IsNotExist(err) {
 			log.Printf("[customsign] config read failed: %s", clipError(err))
@@ -168,18 +152,12 @@ func (s *runtimeState) nativeEnabled() bool {
 	return s.cfg.NativeEnabled
 }
 
-// pathEnabled 报告该上游接口是否允许使用外置签名（总开关开启且接口开关开启）。
+// pathEnabled 报告该上游接口是否允许使用外置签名（在白名单内且总开关开启）。
 func (s *runtimeState) pathEnabled(path string) bool {
 	if !knownWhitelistPath(path) {
 		return false
 	}
-	s.ensureConfigLoaded()
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	if !s.cfg.NativeEnabled {
-		return false
-	}
-	return s.cfg.Interfaces[path]
+	return s.nativeEnabled()
 }
 
 func (s *runtimeState) configSnapshot() signerConfig {
@@ -189,21 +167,13 @@ func (s *runtimeState) configSnapshot() signerConfig {
 	return copySignerConfig(s.cfg)
 }
 
-func (s *runtimeState) updateSignerConfig(nativeEnabled *bool, interfaces map[string]bool) (signerConfig, error) {
-	for path := range interfaces {
-		if !knownWhitelistPath(path) {
-			return signerConfig{}, fmt.Errorf("unknown interface path: %s", path)
-		}
-	}
+func (s *runtimeState) updateSignerConfig(nativeEnabled *bool) (signerConfig, error) {
 	s.ensureConfigLoaded()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	next := copySignerConfig(s.cfg)
 	if nativeEnabled != nil {
 		next.NativeEnabled = *nativeEnabled
-	}
-	for path, enabled := range interfaces {
-		next.Interfaces[path] = enabled
 	}
 	if dir := configuredDataDir(); dir != "" {
 		if err := persistSignerConfig(dir, next); err != nil {

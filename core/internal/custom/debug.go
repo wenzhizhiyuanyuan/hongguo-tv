@@ -2,22 +2,15 @@ package custom
 
 // debug.go — 签名诊断与开关接口 /api/v1/debug/signer（无 token / 签名值 / 指纹）。
 //
-//	GET  : 返回当前模式、计数、最近日志与外置签名开关（全局 + 按接口）。
-//	POST : 修改外置签名开关，JSON 形如
-//	       {"nativeEnabled": true, "interfaces": {"/novel/player/video_detail/v1/": false}}
-//	       未出现的字段保持不变；开关持久化到 <core data-dir>/custom-signer.json。
+//	GET  : 返回当前模式、计数、最近日志与外置签名总开关（白名单接口统一跟随）。
+//	POST : 修改外置签名总开关，JSON 形如 {"nativeEnabled": true}
+//	       开关持久化到 <core data-dir>/custom-signer.json。
 
 import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 )
-
-type debugInterface struct {
-	Path    string `json:"path"`
-	Enabled bool   `json:"enabled"`
-}
 
 type debugSignerResponse struct {
 	OK                 bool                         `json:"ok"`
@@ -33,13 +26,11 @@ type debugSignerResponse struct {
 	EmptyNative        int64                        `json:"emptyNative"`
 	ResignErrors       int64                        `json:"resignErrors"`
 	Version            string                       `json:"version"`
-	Interfaces         []debugInterface             `json:"interfaces"`
 	Recent             []string                     `json:"recent"`
 }
 
 type debugConfigRequest struct {
-	NativeEnabled *bool           `json:"nativeEnabled"`
-	Interfaces    map[string]bool `json:"interfaces"`
+	NativeEnabled *bool `json:"nativeEnabled"`
 }
 
 func buildDebugResponse() debugSignerResponse {
@@ -56,10 +47,6 @@ func buildDebugResponse() debugSignerResponse {
 	if recent == nil {
 		recent = []string{}
 	}
-	interfaces := make([]debugInterface, 0, len(whitelistEntries))
-	for _, entry := range whitelistEntries {
-		interfaces = append(interfaces, debugInterface{Path: entry.Path, Enabled: cfg.Interfaces[entry.Path]})
-	}
 	return debugSignerResponse{
 		OK:                 true,
 		Enabled:            state.enabled.Load(),
@@ -74,7 +61,6 @@ func buildDebugResponse() debugSignerResponse {
 		EmptyNative:        state.emptyNative.Load(),
 		ResignErrors:       state.resignErr.Load(),
 		Version:            signerVersion,
-		Interfaces:         interfaces,
 		Recent:             recent,
 	}
 }
@@ -111,16 +97,12 @@ func handleDebugSigner(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if req.NativeEnabled == nil && len(req.Interfaces) == 0 {
+		if req.NativeEnabled == nil {
 			http.Error(w, "empty config", http.StatusBadRequest)
 			return
 		}
-		if _, err := state.updateSignerConfig(req.NativeEnabled, req.Interfaces); err != nil {
-			status := http.StatusInternalServerError
-			if strings.Contains(err.Error(), "unknown interface") {
-				status = http.StatusBadRequest
-			}
-			http.Error(w, clipError(err), status)
+		if _, err := state.updateSignerConfig(req.NativeEnabled); err != nil {
+			http.Error(w, clipError(err), http.StatusInternalServerError)
 			return
 		}
 		if state.nativeEnabled() {
