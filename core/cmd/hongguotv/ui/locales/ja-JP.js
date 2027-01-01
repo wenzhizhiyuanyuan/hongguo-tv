@@ -2,6 +2,11 @@
   'use strict';
   root.HongguoLocales = root.HongguoLocales || {};
   root.HongguoLocales['ja-JP'] = {
+    "settings.tvControlMode": "再生コントロール方式",
+    "settings.tvControlModeDescription": "中央ショートカットは非全画面再生時のみ表示します。従来の操作バー、上下切替、画面クリア操作を維持します。いつでも従来方式に戻せます。",
+    "settings.tvControlModeQuick": "中央ショートカット",
+    "settings.tvControlModeClassic": "従来方式",
+
     "cache.title": "動画キャッシュ",
     "cache.description": "使用していない動画キャッシュを自動削除します。アカウント、お気に入り、視聴履歴は削除されません。",
     "cache.used": "メディアキャッシュ使用量：",
@@ -312,6 +317,10 @@
   "settings.portraitBackgroundBlur": "動的ぼかし",
   "settings.danmakuSize": "弾幕の文字サイズ",
   "settings.danmakuSizeDescription": "標準サイズから最大 200% まで拡大できます。絵文字といいね数も拡大します。",
+  "settings.danmakuOpacity": "弾幕の不透明度",
+  "settings.danmakuOpacityDescription": "不透明度を下げると映像が見やすくなります。100% は従来どおりです。",
+  "settings.danmakuOpacityPreview": "弾幕の不透明度のプレビュー",
+  "settings.danmakuOpacityCurrent": "現在の不透明度：{value}%",
   "settings.danmakuSizePreview": "弾幕の文字サイズのプレビュー",
   "settings.danmakuSize100": "100% 標準",
   "settings.danmakuSize125": "125% やや大",
@@ -514,6 +523,7 @@
   "account.mergeHistory": "ログイン前の記録を統合",
   "settings.currentVersion": "現在のバージョン ",
   "settings.openFolder": "保存先フォルダーを開く",
+  "settings.updateZipPath": "更新 ZIP の保存先：",
   "settings.licenses": "オープンソースライセンス",
   "settings.playbackDescription": "自動デコードではハードウェアアクセラレーションを優先します。映像に問題がある場合はソフトウェアデコードを選択できます。次の再生または話数切り替えから有効になります。",
     "settings.playbackRoute": "再生方式",

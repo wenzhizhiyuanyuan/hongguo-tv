@@ -59,7 +59,6 @@ func main() {
 	parentPID := flag.Int("parent-pid", 0, "exit when the host process ends")
 	dataDir := flag.String("data-dir", defaultLibraryDir(), "persistent local library directory")
 	flag.Parse()
-	customConfigure(*dataDir)
 
 	root, err := fs.Sub(uiFiles, "ui")
 	if err != nil {
@@ -116,7 +115,7 @@ func main() {
 		// Account and browsing pages remain usable; playback retries initialization.
 		log.Printf("prepare media cache: %v", err)
 	}
-	mux := customNewServeMux()
+	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", s.health)
 	mux.HandleFunc("/api/v1/status", s.status)
 	mux.HandleFunc("/api/v1/announcements", s.announcements)
@@ -163,7 +162,7 @@ func main() {
 	mux.HandleFunc("/minireel-proxy/media/", handleMiniReelMedia)
 	mux.Handle("/", serveUI(root))
 
-	if err := serveLocalCore(ctx, *port, *instanceID, *parentPID, customWrapHandler(s.withCORS(mux))); err != nil {
+	if err := serveLocalCore(ctx, *port, *instanceID, *parentPID, s.withCORS(mux)); err != nil {
 		log.Fatal(err)
 	}
 }

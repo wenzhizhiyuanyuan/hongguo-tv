@@ -50,7 +50,7 @@ button:focus { outline: none; }
 .watching-return-meta { display: block; margin-top: 3px; color: #b7b8c6; font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .watching-return-tooltip { position: fixed; z-index: 25; width: 230px; max-width: calc(100vw - 16px); padding: 12px 15px; border: 1px solid #4a4a58; border-radius: 8px; color: #f7f7fb; background: #24242f; pointer-events: none; }
 .watching-return-tooltip strong { display: block; margin-top: 3px; font-size: 16px; overflow-wrap: break-word; }
-.app-shell.sidebar-icons .watching-return { justify-content: center; padding: 7px; }
+.app-shell.sidebar-icons .watching-return { justify-content: center; padding: 6px; }
 .app-shell.sidebar-icons .watching-return-copy { display: none; }
 @media (max-height: 560px) { .watching-return-wrap { padding-top: 6px; } .watching-return { padding: 7px; } .watching-return-poster { height: 46px; } .app-shell.has-watching-return .side-nav { gap: 3px; padding-top: 4px; padding-bottom: 4px; } }
 /* Absolute badges do not move the label or add a remote focus target.
@@ -65,7 +65,9 @@ button:focus { outline: none; }
 
 /* Both rail widths are fixed preferences; focus never changes the layout. */
 /* Trim outer whitespace so navigation icons, focus targets and the return card keep their size. */
-.app-shell.sidebar-icons .sidebar { flex-basis: 88px; padding-left: 7px; padding-right: 7px; }
+.app-shell.sidebar-icons .sidebar { flex-basis: 68px; padding-left: 5px; padding-right: 5px; }
+/* Keep 3px focus rings clear of the scrollport while removing horizontal whitespace. */
+.app-shell.sidebar-icons .side-nav { padding-left: 4px; padding-right: 4px; }
 .app-shell.sidebar-icons .brand { flex-shrink: 0; justify-content: center; padding: 0; }
 .app-shell.sidebar-icons .brand > span:last-child,
 .app-shell.sidebar-icons .side-item > span { display: none; }
@@ -73,7 +75,7 @@ button:focus { outline: none; }
 .app-shell.sidebar-icons .brand-mark { flex: 0 0 32px; width: 32px; height: 32px; }
 .app-shell.sidebar-icons .side-item { display: block; flex-shrink: 0; padding: 9px 0; text-align: center; }
 .app-shell.sidebar-icons .side-icon { width: 36px; height: 36px; vertical-align: middle; }
-.app-shell.sidebar-icons .main-surface { width: calc(100% - 88px); }
+.app-shell.sidebar-icons .main-surface { width: calc(100% - 68px); }
 
 .main-surface { position: relative; display: flex; flex: 1 1 auto; width: calc(100% - 200px); min-width: 0; flex-direction: column; background: #111217; }
 .main-surface.has-playback-drawer #hero { flex: 1 1 auto; width: calc(100% - 320px); }
@@ -234,6 +236,39 @@ html.desktop-shell .hero-media { -webkit-user-select: none; user-select: none; }
 .hero.is-feed .catalog-ribbon { display: none; }
 .hero-feed-focus { position: absolute; z-index: 2; top: 43%; left: 50%; width: 2px; height: 2px; padding: 0; opacity: 0; pointer-events: none; }
 .hero-feed-focus.is-focused { outline: none; }
+/* The existing feed anchor remains the primary play/pause focus target.
+   These are visually promoted only in the TV non-cinema playback region. */
+.hero-feed-focus .tv-quick-content, .tv-quick-fullscreen { display: none; }
+.tv-shell:not(.desktop-shell) .app-shell:not(.is-cinema):not(.is-controls-hidden) .hero.is-tv-quick-controls:not(.is-preparing-video):not(.is-transition-loading) .hero-feed-focus,
+.tv-shell:not(.desktop-shell) .app-shell:not(.is-cinema):not(.is-controls-hidden) .hero.is-tv-quick-controls:not(.is-preparing-video):not(.is-transition-loading) .tv-quick-fullscreen {
+  position: absolute; z-index: 5; top: 50%; left: 50%; width: 72px; width: clamp(60px, 6.7vw, 120px); height: auto; padding: 0; opacity: 1;
+  display: block; background: transparent; color: #fff; pointer-events: auto; border-radius: 0;
+}
+.tv-shell:not(.desktop-shell) .app-shell:not(.is-cinema):not(.is-controls-hidden) .hero.is-tv-quick-controls .hero-feed-focus {
+  margin-left: -10px; transform: translate(-100%,-50%);
+}
+.tv-shell:not(.desktop-shell) .app-shell:not(.is-cinema):not(.is-controls-hidden) .hero.is-tv-quick-controls .tv-quick-fullscreen {
+  margin-left: 10px; transform: translateY(-50%);
+}
+.tv-shell:not(.desktop-shell) .app-shell:not(.is-cinema):not(.is-controls-hidden) .hero.is-tv-quick-controls .tv-quick-content {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.tv-quick-circle {
+  display: flex; align-items: center; justify-content: center; width: 64px; height: 64px;
+  width: clamp(59px, 6.1vw, 100px); height: clamp(59px, 6.1vw, 100px); border-radius: 50%;
+  background: rgba(19,21,29,.62); border: 1px solid rgba(255,255,255,.28); box-shadow: 0 6px 24px rgba(0,0,0,.44);
+}
+.tv-quick-circle svg { display: block; width: 46%; height: 46%; fill: none; }
+/* Hide only the visible labels; retain their layout space so the circles
+   stay in exactly the same position. Button aria-labels remain available. */
+.tv-quick-label { visibility: hidden; pointer-events: none; margin-top: 8px; font-size: 15px; font-size: clamp(14px,1.35vw,23px); line-height: 1.3; font-weight: 600; text-shadow: 0 2px 6px rgba(0,0,0,.85); white-space: nowrap; }
+.hero.is-tv-quick-controls .hero-feed-focus.is-focused .tv-quick-circle,
+.hero.is-tv-quick-controls .hero-feed-focus:focus .tv-quick-circle,
+.hero.is-tv-quick-controls .tv-quick-fullscreen.is-focused .tv-quick-circle,
+.hero.is-tv-quick-controls .tv-quick-fullscreen:focus .tv-quick-circle {
+  border-color: #fff; box-shadow: 0 0 0 3px #fff, 0 6px 24px rgba(0,0,0,.44); background: rgba(255,255,255,.20);
+}
+
 .hero-top-copy { position: absolute; z-index: 3; top: 84px; left: 34px; display: flex; flex-direction: column; gap: 6px; color: #fff; text-shadow: 0 2px 7px rgba(0,0,0,.7); }
 .hero-top-copy strong { max-width: 50vw; max-width: min(50vw, 560px); overflow: hidden; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .hero-top-copy span { color: #c9c9d2; font-size: 14px; }
@@ -327,6 +362,7 @@ html.android-shell #playback-command-menu { display: none !important; }
 .progress-track.control-button { min-width: 70px; height: 44px; padding: 20px 0; background: transparent; border-radius: 8px; }
 .progress-track.control-button::before { position: absolute; top: 20px; right: 0; bottom: 20px; left: 0; border-radius: 4px; background: rgba(255,255,255,.35); content: ''; }
 .progress-track.control-button { position: relative; }
+.progress-track.control-button #control-buffered { position: absolute; top: 20px; height: 4px; left: 0; width: 0; border-radius: 4px; background: rgba(255,255,255,.70); pointer-events: none; }
 .progress-track.control-button span { position: relative; height: 4px; }
 .progress-track.control-button span::after { position: absolute; top: 50%; right: 0; width: 10px; height: 10px; border-radius: 50%; background: #fff; transform: translate(50%, -50%); content: ''; transition: width .12s, height .12s, box-shadow .12s; }
 .progress-track.control-button.is-focused, .progress-track.control-button:focus:not(.pointer-focus-muted) { box-shadow: none; background: transparent; }
@@ -971,7 +1007,8 @@ html.android-shell .action-button-label { position: relative; top: -1px; }
 .system-announcement-actions { margin-top: .2rem; }
 .danmaku-size-preview { display: flex; align-items: center; min-height: 88px; padding: 8px 16px; margin: 1rem 0 1.2rem; border: 1px solid #30303a; border-radius: .6rem; background: #101015; overflow: hidden; }
 .danmaku-size-preview .danmaku-line { position: static; left: auto; animation: none; }
-.danmaku-size-actions button { white-space: nowrap; }
+.danmaku-size-actions button, .danmaku-opacity-actions button { white-space: nowrap; }
+.danmaku-opacity-actions button { flex: 0 1 17%; min-width: 62px; }
 .account-card h2, .settings-card h2 { font-size: 1.45rem; margin: 0 0 1.3rem; }
 .account-card label { display: block; margin: 1rem 0 .6rem; color: #bbbcc8; }
 .account-phone-row { display: flex; align-items: stretch; gap: 10px; }
@@ -1287,6 +1324,8 @@ html.native-playback .hero-video { display: none !important; }
 @media (max-width: 1080px) { .detail-related-list { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .follow-heading, .follow-notification-heading { align-items: flex-start; flex-direction: column; } .follow-title-line, .library-title-line { align-items: flex-start; flex-direction: column; gap: 8px; } .follow-tabs, .library-tabs { gap: 18px; } .follow-actions { width: 100%; } .follow-actions .follow-action { flex: 1 1 auto; } .notification-popup { right: 14px; bottom: 14px; width: calc(100% - 28px); } }
 @media (max-width: 700px) { .follow-notification-row { min-height: 104px; } .follow-notification-play-content { grid-template-columns: 60px minmax(0, 1fr); gap: 4px 12px; } .follow-notification-image { grid-row: 1 / 3; } .follow-notification-time { grid-column: 2; text-align: left; } }
+.desktop-update-path { margin: .4rem 0 .9rem; overflow-wrap: anywhere; word-break: break-word; }
+.desktop-update-path code { display: block; font: inherit; color: #d6d6e0; cursor: text; user-select: text; -webkit-user-select: text; white-space: pre-wrap; }
 .desktop-update-notes { max-width: 70rem; margin: 1rem 0; white-space: pre-wrap; overflow-wrap: break-word; font: inherit; color: #bfc1ce; line-height: 1.6; }
 .webos-update-notes { max-height: 18rem; overflow-y: auto; padding: 14px; border: 2px solid #424450; border-radius: 8px; }
 .webos-update-notes.is-focused, .webos-update-notes:focus { outline: none; border-color: #fff; }

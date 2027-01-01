@@ -2,6 +2,11 @@
   'use strict';
   root.HongguoLocales = root.HongguoLocales || {};
   root.HongguoLocales['zh-TW'] = {
+    "settings.tvControlMode": "播放控制方式",
+    "settings.tvControlModeDescription": "中央快捷鍵只在非全螢幕播放區域顯示，保留原控制列、上下切換及清屏邏輯。可隨時切回經典方式。",
+    "settings.tvControlModeQuick": "中央快捷鍵",
+    "settings.tvControlModeClassic": "經典方式",
+
     "cache.title": "影片快取",
     "cache.description": "自動回收閒置影片快取。清理不會刪除帳號、收藏或觀看記錄。",
     "cache.used": "媒體快取佔用：",
@@ -312,6 +317,10 @@
   "settings.portraitBackgroundBlur": "動態模糊",
   "settings.danmakuSize": "彈幕字級",
   "settings.danmakuSizeDescription": "預設維持原有大小，最大可放大至 200%。表情與讚數同步放大。",
+  "settings.danmakuOpacity": "彈幕不透明度",
+  "settings.danmakuOpacityDescription": "降低不透明度以減少對畫面的遮擋。100% 保持原樣。",
+  "settings.danmakuOpacityPreview": "彈幕不透明度預覽",
+  "settings.danmakuOpacityCurrent": "目前不透明度：{value}%",
   "settings.danmakuSizePreview": "彈幕字級預覽",
   "settings.danmakuSize100": "100% 預設",
   "settings.danmakuSize125": "125% 較大",
@@ -514,6 +523,7 @@
   "account.mergeHistory": "合併登入前記錄",
   "settings.currentVersion": "當前版本 ",
   "settings.openFolder": "打開所在資料夾",
+  "settings.updateZipPath": "更新 ZIP 儲存路徑：",
   "settings.licenses": "開源許可",
   "settings.playbackDescription": "自動解碼優先嚐試硬件加速；畫面異常時可選軟體解碼。設定在下次播放或切集時生效。",
     "settings.playbackRoute": "播放方式",

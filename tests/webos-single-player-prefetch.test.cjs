@@ -154,3 +154,39 @@ test('preparation recovery rejects permanent errors, cancelled/stale/background 
     assert.equal(f.c.recoverPlaybackPreparation(f.playback, { code: 'VIDEO_MODEL_EMPTY' }, 5), false); assert.equal(f.calls.length, 0);
   }
 });
+
+test('optional next-episode cover prewarm attaches once, retries failure after 30s, and ignores stale completions',async()=>{
+  const f=fixture();let now=1000;
+  f.c.Date={now:()=>now}; f.c.webosShell=false;
+  f.c.activePlayback.owner=1;
+  let target={series_id:'123',vid:'222',episode:2};
+  f.c.episodePrefetch={maybe(){},peek(){return {info:{generation:f.c.activePlayback.generation,owner:1,series_id:'123',episode:f.c.activePlayback.episode},target}}};
+  const requests=[],covers=[];
+  f.c.engagement={prewarm(item){let resolve;let promise=new Promise(r=>resolve=r);requests.push({item,resolve});return promise}};
+  f.c.prewarmEpisodeCover=(item,data)=>covers.push([item.vid,data.episode_cover]);
+  for(let i=0;i<120;i++)f.c.maybePrefetchNextEpisode(f.video);
+  assert.equal(requests.length,1);
+  requests[0].resolve(null);await tick();
+  for(let i=0;i<59;i++){now+=500;f.c.maybePrefetchNextEpisode(f.video);}
+  assert.equal(requests.length,1);
+  now+=500;f.c.maybePrefetchNextEpisode(f.video);assert.equal(requests.length,2);
+  requests[1].resolve({episode_cover:'fixture.jpg'});await tick();
+  for(let i=0;i<240;i++){now+=500;f.c.maybePrefetchNextEpisode(f.video);}
+  assert.equal(requests.length,2);assert.deepEqual(covers,[['222','fixture.jpg']]);
+  target={series_id:'123',vid:'333',episode:3};
+  f.c.maybePrefetchNextEpisode(f.video);assert.equal(requests.length,3);
+  f.c.activePlayback={item:{series_id:'123'},episode:2,vid:'222',generation:2,owner:1,started:true,stableSince:1};
+  f.c.feedGeneration=2;f.c.maybePrefetchNextEpisode(f.video);assert.equal(requests.length,4);
+  requests[2].resolve({episode_cover:'stale.jpg'});requests[3].resolve({episode_cover:'new.jpg'});await tick();
+  assert.deepEqual(covers,[['222','fixture.jpg'],['333','new.jpg']]);
+});
+
+test('Android 5 strict-mode WebView parses the optional next-episode prewarm callback as an ES5 function expression',()=>{
+  // Legacy V8 rejects FunctionDeclaration inside an if block in strict
+  // mode before executing any app.js code. Modern Node accepts ES2015
+  // block declarations, so the functional prewarm test cannot catch this.
+  const method=app.slice(app.indexOf('  function maybePrefetchNextEpisode('),app.indexOf('  function holdPlaybackAudio('));
+  assert.match(app, /^\(function \(\) \{\s*'use strict';/);
+  assert.doesNotMatch(method,/^\s+function\s+finishWarm\s*\(/m);
+  assert.match(method,/var finishWarm\s*=\s*function\s*\(data\)\s*\{/);
+});

@@ -8,7 +8,7 @@
     sidebar: '.side-item, .watching-return',
     channels: '.channel-tab, #core-status[tabindex="0"]',
     coreConnection: '.core-connection-action, #core-connection-scroll',
-    feed: '.hero-feed-focus',
+    feed: '.hero-feed-focus, #tv-quick-fullscreen',
     catalog: '.catalog-card',
     actions: '.round-action',
     controls: '.playback-buttons .control-button, #player-enable-repair, #player-retry, #player-failure-diagnostics',
@@ -73,11 +73,13 @@
     sidebarDisplay: '.sidebar-display-action',
     startupPage: '.startup-page-action',
     autoCinema: '.auto-cinema-action',
+    tvControlMode: '.tv-quick-control-action',
     recommendationAutoCinema: '.recommendation-auto-cinema-action',
     webosAudio: '.webos-audio-action',
     portraitBackground: '.portrait-background-action',
     danmakuRegion: '.danmaku-region-action',
     danmakuSize: '.danmaku-size-action',
+    danmakuOpacity: '.danmaku-opacity-action',
     episodePrefetch: '.episode-prefetch-action',
     playbackRoute: '.playback-route-action',
     hevcHardware: '.hevc-hardware-action',
@@ -211,6 +213,20 @@
     if (state) state.textContent = uiText('settings.currentLanguage', '当前：{language}', { language: current === 'zh-TW' ? uiText('settings.languageChineseTraditional', '繁體中文') : current === 'ja-JP' ? uiText('settings.languageJapanese', '日本語') : uiText('settings.languageChineseSimplified', '简体中文') });
   }
   var androidShell = /HongguoTV-Android/.test(navigator.userAgent);
+  var constrainedListMemory = false;
+  try { constrainedListMemory = androidShell && !!window.HongguoTVDiagnostics &&
+    typeof window.HongguoTVDiagnostics.isConstrainedMemory === 'function' && window.HongguoTVDiagnostics.isConstrainedMemory() === true; } catch (ignoredMemory) {}
+  var listImages = constrainedListMemory && window.HongguoListImages ? window.HongguoListImages.create({
+    containers: function () { return ['search-results', 'rank-list', 'new-grid', 'calendar-list', 'new-reservation-list',
+      'follow-grid', 'reservation-list', 'library-grid'].map(function (id) { return document.getElementById(id); }); },
+    bounds: function (container) {
+      var port = container.closest('#rank-list-scroll,.page-workspace,#search-page') || mainSurface;
+      var bounds = port.getBoundingClientRect(), main = mainSurface.getBoundingClientRect();
+      return { top: Math.max(bounds.top, main.top), bottom: Math.min(bounds.bottom, main.bottom) };
+    },
+    defer: function (run) { return setTimeout(run, 60); }, cancel: clearTimeout,
+    load: function (image, source) { applyCoverSource(image, source); }
+  }) : null;
   var webosShell = !!window.HongguoWebOS;
   // Explicit Wails configuration or ?platform=desktop; TV browser previews
   // retain the Android interaction model but do not expose native settings.
@@ -598,7 +614,7 @@
   });
   var applicationInBackground = false;
   var idlePrefetchBlockedUntil = 0;
-  var playbackPreferences = { speed: 1, volume: 100, quality: '', danmaku: false, danmaku_region: 'current', danmaku_size: 100, prefetch_mode: 'full', portrait_background: 'black' };
+  var playbackPreferences = { speed: 1, volume: 100, quality: '', danmaku: false, danmaku_region: 'current', danmaku_size: 100, danmaku_opacity: 100, prefetch_mode: 'full', portrait_background: 'black' };
   var episodePrefetchSettings = null;
   var recommendationDirectionSettings = null;
   var portraitBackdrop = null;
@@ -804,6 +820,7 @@
     return null;
   }
   function queueTailCheck() {
+    if (typeof listImages !== 'undefined' && listImages) listImages.schedule();
     clearTimeout(tailTimer); tailTimer = setTimeout(checkListTail, 80);
   }
   function checkListTail() {
@@ -914,7 +931,7 @@
       return writePlayerAction(Object.assign(session, { action: 'comment-delete', comment_id: row.__item.comment_id })).then(function () {
         if (epoch !== discussionEpoch) return true;
         var next = row.nextElementSibling || row.previousElementSibling;
-        if (row.__replyPager) row.__replyPager.cancel();
+        if (row.__replyPager) { row.__replyPager.release(); replyPagers = replyPagers.filter(function (pager) { return pager !== row.__replyPager; }); }
         row.remove(); confirmReturnFocus = next && next.classList.contains('discussion-item') ? next : document.getElementById('discussion-input');
         return true;
       }).catch(function (error) { if (epoch === discussionEpoch) document.getElementById('confirm-copy').textContent = localizedError(error, 'common.operationFailed', '操作未完成，请重试。'); return false; });
@@ -987,8 +1004,10 @@
     if (discussionSession) storeDraft(discussionDrafts, draftKey(discussionSession), document.getElementById('discussion-input').value);
     ++discussionEpoch; if (discussionRequest) discussionRequest.abort(); discussionRequest = null; discussionBusy = false; discussionSession = null;
     document.getElementById('discussion-input').readOnly = false; document.getElementById('discussion-send').removeAttribute('aria-busy');
-    replyPagers.forEach(function (pager) { pager.cancel(); }); replyPagers = [];
-    discussionOpen = false; discussionComposeAnchor = null; discussionPager.cancel(); shell.classList.remove('is-discussion-open');
+    replyPagers.forEach(function (pager) { pager.release(); }); replyPagers = [];
+    discussionOpen = false; discussionComposeAnchor = null; discussionReplyTarget = null; discussionPager.release(); shell.classList.remove('is-discussion-open');
+    document.getElementById('discussion-list').innerHTML = '';
+    document.getElementById('discussion-scroll').scrollTop = 0;
     document.getElementById('discussion-panel').classList.add('is-hidden'); document.getElementById('discussion-panel').setAttribute('aria-hidden', 'true');
     if (restore !== false) {
       var target = isFocusTarget(discussionReturn) ? discussionReturn : firstVisible('#hero-feed-focus') || activeSidebar();
@@ -1052,6 +1071,15 @@
   }
   function normalizeDanmakuSize(value) {
     return [100, 125, 150, 175, 200].indexOf(value) >= 0 ? value : 100;
+  }
+  function normalizeDanmakuOpacity(value) {
+    return typeof value === 'number' && value >= 10 && value <= 100 && value % 10 === 0 ? value : 100;
+  }
+  function applyDanmakuOpacity() {
+    var layer = document.getElementById('danmaku-layer');
+    if (!layer || !layer.style) return;
+    var opacity = String(normalizeDanmakuOpacity(playbackPreferences.danmaku_opacity) / 100);
+    if (layer.style.opacity !== opacity) layer.style.opacity = opacity;
   }
   function danmakuFontSize() {
     return 22 * normalizeDanmakuSize(playbackPreferences.danmaku_size) / 100;
@@ -1127,12 +1155,13 @@
         .then(function () { if (generation === danmakuGeneration) { danmakuBusy = false; danmakuRequest = null; } });
     }
     var layer = document.getElementById('danmaku-layer'); var last = danmakuLast;
-    var layout = danmakuLaneLayout(layer);
-    if (!layout.count) return;
+    var layout = null;
     var lane = -2;
     danmakuRows.forEach(function (item) {
       if (item.shown || item.offset_ms > now || now - last < 700 || layer.children.length >= 8) return;
       if (item.offset_ms < now - 2000) { item.shown = true; return; }
+      if (!layout) layout = danmakuLaneLayout(layer);
+      if (!layout.count) return;
       if (lane === -2) lane = availableDanmakuLane(layer, layout);
       if (lane < 0) return;
       item.shown = true; last = now; danmakuLast = now;
@@ -1440,7 +1469,7 @@
     if (element.classList.contains('discussion-item') || element.classList.contains('discussion-close')) return 'discussion';
     if (element.classList.contains('side-item') || element.classList.contains('watching-return')) return 'sidebar';
     if (element.classList.contains('channel-tab')) return 'channels';
-    if (element.classList.contains('hero-feed-focus')) return 'feed';
+    if (element.classList.contains('hero-feed-focus') || element.id === 'tv-quick-fullscreen') return 'feed';
     if (element.classList.contains('catalog-card')) return 'catalog';
     if (element.classList.contains('round-action')) return 'actions';
     if (element.id === 'control-progress') return 'timeline';
@@ -1499,11 +1528,13 @@
     if (element.classList.contains('sidebar-display-action')) return 'sidebarDisplay';
     if (element.classList.contains('startup-page-action')) return 'startupPage';
     if (element.classList.contains('auto-cinema-action')) return 'autoCinema';
+    if (element.classList.contains('tv-quick-control-action')) return 'tvControlMode';
     if (element.classList.contains('recommendation-auto-cinema-action')) return 'recommendationAutoCinema';
     if (element.classList.contains('webos-audio-action')) return 'webosAudio';
     if (element.classList.contains('portrait-background-action')) return 'portraitBackground';
     if (element.classList.contains('danmaku-region-action')) return 'danmakuRegion';
     if (element.classList.contains('danmaku-size-action')) return 'danmakuSize';
+    if (element.classList.contains('danmaku-opacity-action')) return 'danmakuOpacity';
     if (element.classList.contains('episode-prefetch-action')) return 'episodePrefetch';
     if (element.classList.contains('playback-route-action')) return 'playbackRoute';
     if (element.classList.contains('hevc-hardware-action')) return 'hevcHardware';
@@ -1702,6 +1733,63 @@
   function firstNewReservationRow() { return firstVisible('.new-reservation-row'); }
   function firstCalendarDay() { return firstVisible('.calendar-day.is-active') || firstVisible('.calendar-day'); }
   function firstCalendarRow() { return firstVisible('.calendar-row'); }
+
+  // Park only paged list DOM on known memory-constrained Android devices.
+  // Keep full logical rows and upstream cursors; the currently visible page
+  // still supports normal D-pad, pointer scrolling and unlimited pagination.
+  function memoryPagedViews() {
+    return [searchPager, rankPager, newPager, calendarPager, reservationRankPager, reservationPager, followPager];
+  }
+  function listScrollPort(container) {
+    return container.closest('#rank-list-scroll,.page-workspace,#search-page') || mainSurface;
+  }
+  function capturePagedViews() {
+    if (!constrainedListMemory) return;
+    memoryPagedViews().forEach(function (pager) {
+      var container = pager.container;
+      if (!container || pager.renderParked || !pager.loaded || !container.getClientRects().length) return;
+      pager.parkedView = { scrollTop: listScrollPort(container).scrollTop, focus: {} };
+    });
+  }
+  function matchingFocus(container, key) {
+    if (!container || !key) return null;
+    var nodes = container.querySelectorAll('[data-focus]');
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].dataset.focus === key && nodes[i].getClientRects().length) return nodes[i];
+    return null;
+  }
+  function refreshPagedViews() {
+    if (!constrainedListMemory) return;
+    memoryPagedViews().forEach(function (pager) {
+      var container = pager.container;
+      if (!container || !pager.loaded) return;
+      if (container.getClientRects().length) {
+        if (!pager.rebuild()) return;
+        var state = pager.parkedView;
+        pager.parkedView = null;
+        if (state) {
+          listScrollPort(container).scrollTop = state.scrollTop || 0;
+          Object.keys(state.focus).forEach(function (mode) {
+            var remembered = matchingFocus(container, state.focus[mode]);
+            if (remembered) lastPageFocus[mode] = remembered;
+          });
+        }
+      } else if (pager.park()) {
+        var saved = pager.parkedView || { scrollTop: 0, focus: {} };
+        Object.keys(lastPageFocus).forEach(function (mode) {
+          var remembered = lastPageFocus[mode];
+          if (remembered && container.contains(remembered)) {
+            if (remembered.dataset.focus) saved.focus[mode] = remembered.dataset.focus;
+            delete lastPageFocus[mode];
+          }
+        });
+        if (lastContentFocus && container.contains(lastContentFocus)) lastContentFocus = null;
+        if (typeof paintedFocus !== 'undefined' && paintedFocus && container.contains(paintedFocus)) paintFocus(null);
+        pager.parkedView = saved;
+        container.innerHTML = '';
+      }
+    });
+    if (listImages) listImages.schedule();
+  }
 
   function hideWorkspacePages() {
     if (typeof recommendedApps !== 'undefined' && recommendedApps) recommendedApps.hide();
@@ -1959,6 +2047,11 @@
       return null;
     }
     if (zone === 'feed') {
+      // Only the two visible TV shortcuts extend the horizontal feed route.
+      // Vertical episode/recommendation navigation is still handled by handleKey.
+      var quick = typeof tvQuickControlsVisible === 'function' && tvQuickControlsVisible();
+      if (quick && current.id === 'tv-quick-fullscreen' && direction === 'left') return document.getElementById('hero-feed-focus');
+      if (quick && current.id === 'hero-feed-focus' && direction === 'right') return firstVisible('#tv-quick-fullscreen') || firstVisible('.round-action') || firstVisible('.playback-buttons .control-button');
       if (direction === 'left') return shell.classList.contains('is-cinema') ? firstVisible('.playback-buttons .control-button') : activeSidebar();
       if (direction === 'right') return firstVisible('.round-action') || firstVisible('.playback-buttons .control-button');
       if (direction === 'down') return firstVisible('.playback-buttons .control-button');
@@ -2301,12 +2394,18 @@
     if (zone === 'danmakuSize') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
       if (direction === 'up') return moveGrid('.danmaku-size-action', current, direction) || firstVisible('.danmaku-region-action[aria-pressed="true"]') || firstVisible('.danmaku-region-action') || activeSidebar();
-      if (direction === 'down') return moveGrid('.danmaku-size-action', current, direction) || firstVisible('.episode-prefetch-action[aria-pressed="true"]') || firstVisible('.episode-prefetch-action') || selectedStandardPlayback() || firstVisible('.playback-mode-action[aria-pressed="true"]') || firstVisible('.playback-mode-action') || firstVisible('.windows-playback-action[aria-pressed="true"]') || firstVisible('.windows-playback-action') || firstVisible('.desktop-mini-titlebar-action') || firstVisible('.app-update-action');
+      if (direction === 'down') return moveGrid('.danmaku-size-action', current, direction) || firstVisible('.danmaku-opacity-action[aria-pressed="true"]') || firstVisible('.danmaku-opacity-action') || firstVisible('.episode-prefetch-action[aria-pressed="true"]') || firstVisible('.episode-prefetch-action') || selectedStandardPlayback() || firstVisible('.playback-mode-action[aria-pressed="true"]') || firstVisible('.playback-mode-action') || firstVisible('.windows-playback-action[aria-pressed="true"]') || firstVisible('.windows-playback-action') || firstVisible('.desktop-mini-titlebar-action') || firstVisible('.app-update-action');
+      return null;
+    }
+    if (zone === 'danmakuOpacity') {
+      if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
+      if (direction === 'up') return moveGrid('.danmaku-opacity-action', current, direction) || firstVisible('.danmaku-size-action[aria-pressed="true"]') || firstVisible('.danmaku-size-action') || activeSidebar();
+      if (direction === 'down') return moveGrid('.danmaku-opacity-action', current, direction) || firstVisible('.episode-prefetch-action[aria-pressed="true"]') || firstVisible('.episode-prefetch-action') || selectedStandardPlayback() || firstVisible('.app-update-action');
       return null;
     }
     if (zone === 'episodePrefetch') {
       if (direction === 'left' || direction === 'right') return moveWithinZone(zone, current, direction) || (direction === 'left' ? activeSidebar() : null);
-      if (direction === 'up') return firstVisible('.danmaku-size-action[aria-pressed="true"]') || firstVisible('.danmaku-size-action') || firstVisible('.danmaku-region-action[aria-pressed="true"]') || firstVisible('.danmaku-region-action') || firstVisible('.portrait-background-action[aria-pressed="true"]') || firstVisible('.portrait-background-action') || firstVisible('.webos-audio-action') || firstVisible('.auto-cinema-action') || firstVisible('.recommendation-direction-action[aria-pressed="true"]') || firstVisible('.recommendation-direction-action') || firstVisible('.locale-action[aria-pressed="true"]') || firstVisible('.locale-action') || selectedSidebarDisplay() || activeSidebar();
+      if (direction === 'up') return firstVisible('.danmaku-opacity-action[aria-pressed="true"]') || firstVisible('.danmaku-opacity-action') || firstVisible('.danmaku-size-action[aria-pressed="true"]') || firstVisible('.danmaku-size-action') || firstVisible('.danmaku-region-action[aria-pressed="true"]') || firstVisible('.danmaku-region-action') || firstVisible('.portrait-background-action[aria-pressed="true"]') || firstVisible('.portrait-background-action') || firstVisible('.webos-audio-action') || firstVisible('.auto-cinema-action') || firstVisible('.recommendation-direction-action[aria-pressed="true"]') || firstVisible('.recommendation-direction-action') || firstVisible('.locale-action[aria-pressed="true"]') || firstVisible('.locale-action') || selectedSidebarDisplay() || activeSidebar();
       if (direction === 'down') return selectedStandardPlayback() || firstVisible('.playback-mode-action[aria-pressed="true"]') || firstVisible('.playback-mode-action') || firstVisible('.windows-playback-action[aria-pressed="true"]') || firstVisible('.windows-playback-action') || firstVisible('.desktop-mini-titlebar-action') || firstVisible('.app-update-action');
       return null;
     }
@@ -2637,6 +2736,60 @@
     return key;
   }
 
+  // Home can relinquish the renderer's native focus while playback remains
+  // in the same fullscreen page. Restore a player-owned target, not the
+  // first visible navigation button (the player header's return-to-list).
+  function fullscreenResumeFocusAvailable() {
+    return typeof androidShell !== 'undefined' && androidShell && isPlaybackPage() &&
+      shell.classList.contains('is-cinema') && !applicationInBackground && !applicationHidden() &&
+      !coreConnectionModalOpen && !scanModalOpen() && !supportModalOpen &&
+      !accountCountryModalOpen && !accountKeypadOpen() && !rankFilterOpen && !detailCastOpen &&
+      !detailModalOpen && !actorWorksOpen && !confirmOpen && !playerOptionsOpen &&
+      !discussionOpen && !playbackCommandMenuOpen && !aiSearchModalOpen() &&
+      !(endRecommendations && endRecommendations.isOpen()) &&
+      !!document.getElementById('hero-video').getAttribute('src') &&
+      // A genuine failure remains actionable. Do not swallow its retry key.
+      !isFocusTarget(document.getElementById('player-retry'));
+  }
+
+  function fullscreenResumeSafeTarget(element) {
+    return isFocusTarget(element) && (element.id === 'hero-feed-focus' ||
+      element.dataset && element.dataset.action === 'pause');
+  }
+
+  function restoreFullscreenPlaybackFocus(newResume) {
+    if (!fullscreenResumeFocusAvailable()) return false;
+    if (newResume) restoreFullscreenPlaybackFocus.guard = { requested: false };
+    var current = remoteFocusTarget() || document.activeElement;
+    // A user who deliberately navigated to another control stays there.
+    // Only re-anchor on a Home resume or if the native focus was lost.
+    if (!newResume && !restoreFullscreenPlaybackFocus.guard && isFocusTarget(current)) return false;
+    if (!newResume && fullscreenResumeSafeTarget(current)) return false;
+    if (!restoreFullscreenPlaybackFocus.guard) restoreFullscreenPlaybackFocus.guard = { requested: false };
+    var video = document.getElementById('hero-video');
+    if (video.paused) revealControls();
+    goFocus((!shell.classList.contains('is-controls-hidden') &&
+      firstVisible('.playback-buttons [data-action="pause"]')) || document.getElementById('hero-feed-focus'));
+    return true;
+  }
+
+  function confirmFullscreenResume(current) {
+    var guard = restoreFullscreenPlaybackFocus.guard;
+    if (!guard || !fullscreenResumeFocusAvailable()) return false;
+    var safe = fullscreenResumeSafeTarget(current);
+    if (!safe) restoreFullscreenPlaybackFocus(false);
+    var video = document.getElementById('hero-video');
+    var waiting = document.getElementById('player-status').classList.contains('is-loading');
+    // First OK resumes a paused source. A second OK during that resume's
+    // buffering must not activate an accidental focus target or cancel it.
+    if (video.paused && !(guard.requested && waiting) && video.getAttribute('src')) {
+      guard.requested = true;
+      toggleVideo();
+      return true;
+    }
+    return waiting || !safe;
+  }
+
   function handleKey(event) {
     var key = normalizedKey(event);
     if (typeof desktopShell !== 'undefined' && desktopShell && window.HongguoDesktopMini && window.HongguoDesktopMini.handleKey(event, key, goFocus)) return;
@@ -2723,6 +2876,9 @@
     }
     if (current && current.classList.contains('player-text-input') && ['Escape', 'ArrowUp', 'ArrowDown'].indexOf(key) < 0) return;
     var direction = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' })[key];
+    // A directional choice is intentional, even during a resumed buffer.
+    // After it, the ordinary focus graph owns all explicit controls again.
+    if (direction) restoreFullscreenPlaybackFocus.guard = null;
 
     if (typeof actorWorksOpen !== 'undefined' && actorWorksOpen) {
       if (key === 'Escape' || key === 'Backspace') handleBack();
@@ -2740,8 +2896,15 @@
 
     if (key === 'Enter') {
       if (event.repeat) { event.preventDefault(); return; }
+      if (confirmFullscreenResume(current)) {
+        event.preventDefault(); event.stopPropagation(); return;
+      }
       if (zoneOf(current) === 'feed' && shell.classList.contains('is-controls-hidden')) {
-        revealControls(); goFocus(firstVisible('.playback-buttons .control-button'));
+        // The first OK only reveals controls, as before. A non-cinema TV can
+        // now reveal them at the existing feed/play anchor rather than the footer.
+        var tvQuick = typeof tvQuickControlsAvailable === 'function' && tvQuickControlsAvailable();
+        if (tvQuick && typeof setTvQuickControlsSuppressed === 'function') setTvQuickControlsSuppressed(false);
+        revealControls(); goFocus(tvQuick ? document.getElementById('hero-feed-focus') : firstVisible('.playback-buttons .control-button'));
         event.preventDefault(); event.stopPropagation(); return;
       }
       if (current && current.id === 'control-progress') {
@@ -2786,7 +2949,12 @@
       event.preventDefault(); event.stopPropagation(); return;
     }
     if (!detailModalOpen && !playerOptionsOpen && !confirmOpen && !discussionOpen && pageMode() === 'recommend' && zoneOf(current) === 'feed' && (direction === 'up' || direction === 'down')) {
-      if (!event.repeat) switchRecommendation(direction === 'up' ? -1 : 1);
+      if (!event.repeat) {
+        // A vertical browse command is not an invitation to show playback
+        // shortcuts. Keep this independent of the normal controls/clear state.
+        if (typeof setTvQuickControlsSuppressed === 'function' && tvQuickControlsSupported() && playbackPreferences.tv_control_mode !== 'classic') setTvQuickControlsSuppressed(true);
+        switchRecommendation(direction === 'up' ? -1 : 1);
+      }
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2803,9 +2971,14 @@
       if (!seeked) showNotice(uiText('ui.videoReadySeek', '视频准备好后才能快进或后退'));
       event.preventDefault(); event.stopPropagation(); return;
     }
+    // Right from the existing feed anchor explicitly restores the two
+    // shortcuts before resolving the normal route to fullscreen.
+    if (direction === 'right' && current && current.id === 'hero-feed-focus' &&
+        typeof setTvQuickControlsSuppressed === 'function' && tvQuickControlsAvailable()) setTvQuickControlsSuppressed(false);
     if (isPlaybackPage() && !detailModalOpen && !playerOptionsOpen && !confirmOpen && !discussionOpen && (direction !== 'left' || shell.classList.contains('is-cinema') || zoneOf(current) !== 'feed')) revealControls();
     var target = moveFrom(current, direction);
     if (target) {
+      if (target.id === 'hero-feed-focus' && zoneOf(current) !== 'feed' && typeof setTvQuickControlsSuppressed === 'function') setTvQuickControlsSuppressed(false);
       goFocus(target);
     }
     // Consume boundary keys too; WebView must not scroll the page or perform
@@ -3128,6 +3301,70 @@
   }
 
   function isPlaybackPage() { return pageMode() === 'recommend' || pageMode() === 'player'; }
+  // TV-only, non-cinema playback. Keep all existing playback/focus commands
+  // on the original feed node and never show a second overlay over loading or a modal.
+  function tvQuickControlsSupported() {
+    return (androidShell || webosShell) && !desktopShell;
+  }
+  function tvQuickControlsAvailable() {
+    if (!tvQuickControlsSupported() || playbackPreferences.tv_control_mode === 'classic' || !isPlaybackPage() ||
+        shell.classList.contains('is-cinema') || applicationInBackground || applicationHidden() ||
+        detailModalOpen || actorWorksOpen || confirmOpen || playerOptionsOpen || discussionOpen ||
+        playbackCommandMenuOpen || scanModalOpen() || supportModalOpen || coreConnectionModalOpen ||
+        accountCountryModalOpen || accountKeypadOpen() || rankFilterOpen || detailCastOpen ||
+        aiSearchModalOpen() || (endRecommendations && endRecommendations.isOpen())) return false;
+    var hero = document.getElementById('hero'), status = document.getElementById('player-status');
+    var video = document.getElementById('hero-video');
+    return !!(video && video.getAttribute('src') && !video.ended &&
+      !hero.classList.contains('is-catalog-loading') && !hero.classList.contains('is-preparing-video') &&
+      !hero.classList.contains('is-transition-loading') && !status.classList.contains('is-loading') &&
+      status.classList.contains('is-hidden') && !(activePlayback && activePlayback.continuationPending));
+  }
+  function setTvQuickControlsSuppressed(suppressed) {
+    if (!tvQuickControlsSupported()) return;
+    tvQuickControlsAvailable.suppressed = !!suppressed;
+    syncTvQuickControls();
+  }
+  function tvQuickControlsVisible() {
+    var hero = document.getElementById('hero'), current = document.activeElement;
+    return tvQuickControlsAvailable() && !tvQuickControlsAvailable.suppressed && !shell.classList.contains('is-controls-hidden') &&
+      !!hero && hero.classList.contains('is-tv-quick-controls') && !!current &&
+      (current.id === 'hero-feed-focus' || current.id === 'tv-quick-fullscreen');
+  }
+  function syncTvQuickControls() {
+    // Skip every desktop/ordinary browser tick; no layout reads or repeated DOM writes.
+    if ((!androidShell && !webosShell) || desktopShell) return;
+    var hero = document.getElementById('hero'), feed = document.getElementById('hero-feed-focus'), full = document.getElementById('tv-quick-fullscreen');
+    if (!hero || !feed || !full) return;
+    var current = document.activeElement;
+    var show = tvQuickControlsAvailable() && !tvQuickControlsAvailable.suppressed && !shell.classList.contains('is-controls-hidden') &&
+      (current === feed || current === full);
+    if (hero.classList.contains('is-tv-quick-controls') !== show) hero.classList.toggle('is-tv-quick-controls', show);
+    if (full.classList.contains('is-hidden') !== !show) full.classList.toggle('is-hidden', !show);
+    var video = document.getElementById('hero-video');
+    var paused = video.paused || video.ended;
+    var key = show ? (paused ? 'ui.play' : 'ui.pause') : 'hero.currentDrama';
+    var label = uiText(key, show ? (paused ? '播放' : '暂停') : '当前推荐短剧');
+    if (feed.getAttribute('data-i18n-aria-label') !== key) feed.setAttribute('data-i18n-aria-label', key);
+    if (feed.getAttribute('aria-label') !== label) feed.setAttribute('aria-label', label);
+    if (show) {
+      var labelNode = feed.querySelector('.tv-quick-label'), use = feed.querySelector('use');
+      if (labelNode.getAttribute('data-i18n') !== key) labelNode.setAttribute('data-i18n', key);
+      if (labelNode.textContent !== label) labelNode.textContent = label;
+      var icon = paused ? '#icon-play' : '#icon-pause';
+      if (use.getAttribute('href') !== icon) {
+        use.setAttribute('href', icon);
+        use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', icon);
+      }
+    }
+    // A hidden fullscreen shortcut cannot keep focus. The feed anchor is
+    // still valid during episode switches; an open modal owns its own focus.
+    if (!show && current === full && isPlaybackPage() && !detailModalOpen && !confirmOpen &&
+        !playerOptionsOpen && !discussionOpen && !playbackCommandMenuOpen &&
+        !scanModalOpen() && !supportModalOpen && !coreConnectionModalOpen &&
+        !accountCountryModalOpen && !accountKeypadOpen() && !rankFilterOpen && !detailCastOpen &&
+        !actorWorksOpen && !aiSearchModalOpen() && !(endRecommendations && endRecommendations.isOpen())) goFocus(feed);
+  }
   function scheduleControlsHide() {
     clearTimeout(controlsTimer);
     var video = document.getElementById('hero-video');
@@ -3142,6 +3379,7 @@
       updatePlaybackControls();
       shell.classList.remove('is-controls-hidden');
     }
+    if (typeof syncTvQuickControls === 'function') syncTvQuickControls();
     scheduleControlsHide();
   }
   function hideControls() {
@@ -3151,6 +3389,7 @@
     var wasHidden = shell.classList.contains('is-controls-hidden');
     shell.classList.add('is-controls-hidden');
     goFocus(document.getElementById('hero-feed-focus'));
+    if (typeof syncTvQuickControls === 'function') syncTvQuickControls();
     if (!wasHidden) enterRecommendationCinemaOnClear();
   }
   function enterRecommendationCinemaOnClear() {
@@ -3230,13 +3469,14 @@
     }
     var transition = !!(message && !failed && preparing);
     if (failed) { clearEpisodeCover(); if (portraitBackdrop) portraitBackdrop.reset(); }
-    hero.classList.toggle('is-transition-loading', transition);
-    panel.classList.toggle('is-loading', !!(message && !failed));
+    if (hero.classList.contains('is-transition-loading') !== transition) hero.classList.toggle('is-transition-loading', transition);
+    var loading = !!(message && !failed);
+    if (panel.classList.contains('is-loading') !== loading) panel.classList.toggle('is-loading', loading);
     // The complete poster provides the title. All normal starts and switches
     // keep only the spinner and target episode over it, without a panel.
     var title = document.getElementById('player-status-title');
-    title.textContent = '';
-    title.classList.add('is-hidden');
+    if (title.textContent !== '') title.textContent = '';
+    if (!title.classList.contains('is-hidden')) title.classList.add('is-hidden');
     // On affected older TV WebViews, revealing this panel in the same render
     // commit as the catalog-to-player layout change can crash the renderer.
     // Let that layout paint first, then reveal the loading state.
@@ -3255,23 +3495,27 @@
       }
     } else {
       setPlayerStatus.revealTicket = (setPlayerStatus.revealTicket || 0) + 1;
-      panel.classList.toggle('is-hidden', !message);
+      if (panel.classList.contains('is-hidden') !== !message) panel.classList.toggle('is-hidden', !message);
     }
     // The ellipsis keeps loading active while the target episode is unknown.
     // Its spinner already conveys loading; do not invent an episode number.
     var text = document.getElementById('player-status-text');
     var copy = message === '…' ? '' : message || '';
-    text.textContent = copy;
-    text.classList.toggle('is-hidden', !copy);
-    panel.querySelector('.player-spinner').classList.toggle('is-hidden', !!failed);
-    document.getElementById('player-retry').classList.toggle('is-hidden', !failed);
+    if (text.textContent !== copy) text.textContent = copy;
+    if (text.classList.contains('is-hidden') !== !copy) text.classList.toggle('is-hidden', !copy);
+    var spinner = panel.querySelector('.player-spinner');
+    if (spinner.classList.contains('is-hidden') !== !!failed) spinner.classList.toggle('is-hidden', !!failed);
+    var retry = document.getElementById('player-retry');
+    if (retry.classList.contains('is-hidden') !== !failed) retry.classList.toggle('is-hidden', !failed);
     updatePlaybackRepairOffer(!!failed);
-    document.getElementById('player-failure-diagnostics').classList.toggle('is-hidden', !failed);
+    var diagnostics = document.getElementById('player-failure-diagnostics');
+    if (diagnostics.classList.contains('is-hidden') !== !failed) diagnostics.classList.toggle('is-hidden', !failed);
     if (failed) {
       clearLastPlaybackFrame();
       revealControls();
       if (zoneOf(document.activeElement) === 'feed') goFocus(document.getElementById('player-retry'));
     }
+    if (typeof syncTvQuickControls === 'function') syncTvQuickControls();
   }
   function episodeLoadingText(episode) { return episode > 0 ? uiText('content.episodeNumber', '第{episode}集', { episode: episode }) : '…'; }
   function setControlIcon(action, label, icon) {
@@ -3289,6 +3533,17 @@
     var audio = webosShell && window.HongguoWebOSAudio;
     return !webosShell || !!(audio && audio.supported && audio.isEnabled());
   }
+  function updatePlaybackBuffer() {
+    if (!window.HongguoPlaybackBuffer) return;
+    var video = document.getElementById('hero-video');
+    var mse = window.HongguoWebOSMSE, decoder = window.HongguoWindowsDecoder;
+    var overrides = null;
+    // The WASM video frame queue is not an audio+video buffered time range.
+    if (decoder && decoder.current && decoder.current() === 'wasm') overrides = { unsupported: true };
+    // MSE's raw timeline spans episodes; only its mapped active-episode end is meaningful.
+    else if (mse && mse.isBufferTimelineActive && mse.isBufferTimelineActive()) overrides = { end: mse.bufferedEpisodeEnd };
+    window.HongguoPlaybackBuffer.render(document.getElementById('control-buffered'), video, overrides);
+  }
   function updatePlaybackControls() {
     var video = document.getElementById('hero-video');
     var duration = Number.isFinite(video.duration) ? video.duration : 0;
@@ -3305,6 +3560,7 @@
     var fill = progress.querySelector('span');
     var width = (duration ? position / duration * 100 : 0) + '%';
     if (fill.style.width !== width) fill.style.width = width;
+    if (typeof updatePlaybackBuffer === 'function') updatePlaybackBuffer();
     var paused = video.paused || video.ended;
     setControlIcon('pause', paused ? uiText('ui.play', '播放') : uiText('ui.pause', '暂停'), paused ? 'icon-play' : 'icon-pause');
     var speedLabel = video.playbackRate + 'x';
@@ -3330,6 +3586,7 @@
     setControlIcon('quality', playbackQuality ? (playbackPreferences.quality ? '' : uiText('diagnostic.auto', '自动') + ' · ') + playbackQuality : uiText('ui.quality', '清晰度'), 'icon-quality');
     var cinema = playbackFullscreenActive();
     setControlIcon('fullscreen', cinema ? uiText('ui.exitFullscreen', '退出全屏') : uiText('ui.fullscreen', '全屏'), cinema ? 'icon-fullscreen-exit' : 'icon-fullscreen');
+    if (typeof syncTvQuickControls === 'function') syncTvQuickControls();
   }
   function savePlaybackPreferences() {
     try {
@@ -3340,10 +3597,12 @@
     } catch (error) { showNotice(uiText('ui.playbackSettingsSaveFailed', '播放设置未保存')); return false; }
   }
   function restorePlaybackPreferences() {
+    if (typeof tvQuickControlsSupported === 'function' && tvQuickControlsSupported()) playbackPreferences.tv_control_mode = 'quick';
     if (typeof webosShell !== "undefined" && webosShell) { playbackPreferences.webos_prefetch_count = 2; playbackPreferences.webos_episode_badge = "bottom-left"; playbackPreferences.webos_badge_background = false; }
     try {
       var value = androidShell && window.HongguoTVPreferences ? window.HongguoTVPreferences.read() : localStorage.getItem('hongguo-tv-playback');
       var saved = JSON.parse(value || '{}');
+      if (typeof tvQuickControlsSupported === 'function' && tvQuickControlsSupported()) playbackPreferences.tv_control_mode = saved.tv_control_mode === 'classic' ? 'classic' : 'quick';
       if (playbackSpeeds.indexOf(saved.speed) >= 0) playbackPreferences.speed = saved.speed;
       if (Number.isFinite(saved.volume) && saved.volume >= 0 && saved.volume <= 100) playbackPreferences.volume = saved.volume;
       if (/^[1-9][0-9]{2,3}P$/.test(saved.quality || '')) playbackPreferences.quality = saved.quality;
@@ -3357,6 +3616,7 @@
       playbackPreferences.portrait_background = saved.portrait_background === 'blur' ? 'blur' : 'black';
       playbackPreferences.danmaku_region = normalizeDanmakuRegion(saved.danmaku_region);
       playbackPreferences.danmaku_size = normalizeDanmakuSize(saved.danmaku_size);
+      if (typeof normalizeDanmakuOpacity === 'function') playbackPreferences.danmaku_opacity = normalizeDanmakuOpacity(saved.danmaku_opacity);
       danmakuEnabled = saved.danmaku === true; playbackPreferences.danmaku = danmakuEnabled;
     } catch (error) { /* Invalid preferences fall back to normal playback. */ }
     var fullPrefetchSupported = typeof HongguoEpisodePrefetchSettings !== 'undefined' && HongguoEpisodePrefetchSettings &&
@@ -3377,6 +3637,7 @@
     video.volume = playbackPreferences.volume / 100;
     setPlaybackMuted(playbackPreferences.volume === 0);
     if (typeof applyDanmakuRegion === 'function') applyDanmakuRegion();
+    if (typeof applyDanmakuOpacity === 'function') applyDanmakuOpacity();
     updateDanmakuButton();
     updatePlaybackControls();
   }
@@ -3662,7 +3923,7 @@
   function switchQuality(value) {
     if (qualityPrevious || !activePlayback) return;
     episodePrefetch.cancel();
-    if (value === playbackQuality || value === playbackPreferences.quality) {
+    if ((value === playbackQuality && value !== '') || (value === '' && playbackPreferences.quality === '')) {
       playbackPreferences.quality = value; savePlaybackPreferences(); updatePlaybackControls(); closePlayerOptions(); return;
     }
     var video = document.getElementById('hero-video'); var playback = activePlayback;
@@ -3738,9 +3999,12 @@
     }
     var video = document.getElementById('hero-video');
     var values = kind === 'speed' ? playbackSpeeds : kind === 'quality' ? [''].concat(playbackQualities) : [0, 25, 50, 75, 100];
-    var selected = kind === 'speed' ? video.playbackRate : kind === 'quality' ? playbackPreferences.quality : (playbackAudioHold ? playbackAudioHold.muted : video.muted) ? 0 : Math.round(video.volume * 100);
+    var selected = kind === 'speed' ? video.playbackRate : kind === 'quality' ? (playbackPreferences.quality ? (playbackQuality || playbackPreferences.quality) : '') : (playbackAudioHold ? playbackAudioHold.muted : video.muted) ? 0 : Math.round(video.volume * 100);
     document.getElementById('player-options-title').textContent = ({ speed: uiText('ui.playbackSpeed', '播放倍速'), volume: uiText('ui.volume', '音量'), quality: uiText('ui.quality', '清晰度'), 'send-danmaku': uiText('player.sendDanmaku', '发弹幕') })[kind];
-    document.getElementById('player-options-message').textContent = kind === 'quality' ? uiText('ui.continueFromCurrent', '切换后从当前时间继续播放') : '';
+    document.getElementById('player-options-message').textContent = kind === 'quality' ?
+      (playbackPreferences.quality && playbackQuality && playbackPreferences.quality !== playbackQuality ?
+        uiText('content.qualityMissing', '本集没有 {quality}，使用 {fallback}', { quality: playbackPreferences.quality, fallback: playbackQuality }) :
+        uiText('ui.continueFromCurrent', '切换后从当前时间继续播放')) : '';
     document.getElementById('player-options').classList.toggle('is-composer', kind === 'send-danmaku');
     document.getElementById('player-compose').classList.toggle('is-hidden', kind !== 'send-danmaku');
     var list = document.getElementById('player-options-list'); list.innerHTML = '';
@@ -3797,7 +4061,14 @@
     return hasDesktopFullscreenWindow() ? nativeFullscreen : shell.classList.contains('is-cinema');
   }
   function setCinema(enabled) {
+    var wasCinema = typeof setTvQuickControlsSuppressed === 'function' && shell.classList.contains('is-cinema');
     shell.classList.toggle('is-cinema', enabled);
+    if (wasCinema && !enabled) setTvQuickControlsSuppressed(false);
+    if (!enabled && typeof restoreFullscreenPlaybackFocus === 'function') restoreFullscreenPlaybackFocus.guard = null;
+    if (typeof androidShell !== 'undefined' && androidShell && window.HongguoTVInput &&
+        typeof window.HongguoTVInput.setPlaybackFullscreenActive === 'function') {
+      window.HongguoTVInput.setPlaybackFullscreenActive(!!enabled);
+    }
     if (!enabled && typeof nextSeasonHint !== 'undefined' && nextSeasonHint) nextSeasonHint.reset();
     updatePlaybackControls();
     if (typeof playbackCommandMenuOpen !== 'undefined' && playbackCommandMenuOpen) updatePlaybackCommandMenu();
@@ -4016,6 +4287,7 @@
     // Keep its playback and the user's history/settings untouched.
     idlePrefetchBlockedUntil = Date.now() + 30000;
     episodePrefetch.cancelPending();
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
   }
   function resumeFromBackground() {
     var wasBackground = applicationInBackground;
@@ -4028,6 +4300,7 @@
     }
     if (typeof syncPhoneSearch === 'function') syncPhoneSearch();
     updatePlaybackControls();
+    if (wasBackground) restoreFullscreenPlaybackFocus(true);
     resumePendingContinuation(activePlayback);
     if (pageMode() === 'account' && document.activeElement && document.activeElement.closest('#account-keypad-modal')) goFocus(firstContentFocus());
     notificationCheck(false);
@@ -4072,7 +4345,7 @@
     pendingAccountHomeProgram = null;
     startPlayer({ series_id: program.series_id, title: program.title, intro: '', cover: '' }, null, { cardLaunch: !!program.cardLaunch });
   }
-  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, trimIdlePlaybackMemory: trimIdlePlaybackMemory, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); else if (current && current.id === 'ai-search-input') goFocus(document.getElementById('ai-search-submit')); }, openHomeProgram: openHomeProgram };
+  window.HongguoTV = { prepareExit: function () { pauseForBackground(); return libraryQueue.catch(function () {}); }, remoteKey: remoteKey, requestBack: handleBack, mediaCommand: handleMediaCommand, togglePlaybackCommandMenu: togglePlaybackCommandMenu, pauseForBackground: pauseForBackground, resumeFromBackground: resumeFromBackground, restoreFullscreenPlaybackFocus: restoreFullscreenPlaybackFocus, trimIdlePlaybackMemory: trimIdlePlaybackMemory, desktopFullscreenChanged: desktopFullscreenChanged, canShowAppUpdate: canShowAppUpdate, finishAccountEditing: function () {}, finishSearchEditing: function () { var current = typeof androidShell !== 'undefined' && androidShell ? remoteFocusTarget() || document.activeElement : document.activeElement; if (current === searchInput) goFocus(searchSuggestionOpen ? firstVisible('.search-suggestion') || firstSearchAction() || firstSearchFilter() : firstSearchAction() || firstSearchFilter()); else if (current && current.id === 'ai-search-input') goFocus(document.getElementById('ai-search-submit')); }, openHomeProgram: openHomeProgram };
 
   function miniPlayerState() {
     var video = document.getElementById('hero-video');
@@ -4439,7 +4712,7 @@
       tile.__entry = entry;
       keep[id] = true;
       var card = tile.querySelector('.library-card');
-      if (card.querySelector('img').alt !== entry.drama.title) setCover(card.querySelector('img'), entry.drama);
+      if (card.querySelector('img').alt !== entry.drama.title) setCover(card.querySelector('img'), entry.drama, true);
       updatePosterSeason(card.querySelector('.drama-poster'), entry.drama);
       var likeBadge = card.querySelector('.library-card-like-badge');
       likeBadge.classList.toggle('is-hidden', kind !== 'likes');
@@ -4935,9 +5208,13 @@
     return values.join(' · ') || uiText('app.name', '红果短剧');
   }
 
-  function setCover(image, item) {
+  function setCover(image, item, listCover) {
     image.alt = item.title || '';
     var source = item.cover_fallback || item.cover || '';
+    if (listCover && typeof listImages !== 'undefined' && listImages) { listImages.register(image, source); if (!source) applyCoverSource(image, source); return; }
+    applyCoverSource(image, source);
+  }
+  function applyCoverSource(image, source) {
     if (image.getAttribute('src') === source && image.complete && image.naturalWidth) return;
     var generation = image.__coverGeneration = (image.__coverGeneration || 0) + 1;
     image.classList.remove('is-empty');
@@ -4950,6 +5227,7 @@
     };
     image.onerror = function () {
       image.removeAttribute('src'); image.alt = ''; image.classList.add('is-empty');
+      if (image.getAttribute('data-list-cover') !== null) image.__listCoverFailed = true;
     };
     if (source) image.src = source;
     else image.onerror();
@@ -6010,6 +6288,7 @@
       series_id: item.series_id, owner: accountEpoch, generation: generation };
     bindPlaybackPresentation(activePlayback, data.path);
     playbackQuality = data.quality || ''; playbackQualities = data.qualities || [];
+    if (playbackPreferences.quality && playbackQuality !== playbackPreferences.quality) showNotice(uiText('content.qualityMissing', '本集没有 {quality}，使用 {fallback}', { quality: playbackPreferences.quality, fallback: playbackQuality || uiText('ui.autoQuality', '自动清晰度') }));
     setFeatured(item, false, 'refresh');
     updateDetailProgress(); updateSeriesRows(); updatePlaybackControls();
     // No src/load/play calls, cover, audio hold, focus change or controls timer.
@@ -6041,8 +6320,9 @@
     if (!badge) return;
     var position = playbackPreferences.webos_episode_badge;
     badge.classList.toggle('is-hidden', !playback || !playback.started || position === 'off');
-    badge.setAttribute('data-position', position);
-    badge.setAttribute('data-background', playbackPreferences.webos_badge_background ? 'true' : 'false');
+    if (badge.getAttribute('data-position') !== position) badge.setAttribute('data-position', position);
+    var background = playbackPreferences.webos_badge_background ? 'true' : 'false';
+    if (badge.getAttribute('data-background') !== background) badge.setAttribute('data-background', background);
     if (playback) {
       var episode = Math.max(1, Number(playback.episode) || 1);
       var total = Number(playback.item && playback.item.episode_count);
@@ -6142,13 +6422,25 @@
       var target = { series_id: prepared.target.series_id, vid: prepared.target.vid };
       var targetEpisode = prepared.target.episode;
       var generation = playback.generation, owner = accountEpoch;
-      engagement.prewarm(target).then(function (data) {
+      // A progress poll is not a retry policy. Keep one continuation for the
+      // exact next episode; a failed optional artwork request waits 30s.
+      var warm = playback.engagementWarm;
+      if (!warm || warm.series_id !== target.series_id || warm.vid !== target.vid || warm.owner !== owner || warm.generation !== generation) {
+        warm = playback.engagementWarm = { series_id: target.series_id, vid: target.vid, owner: owner, generation: generation, pending: false, done: false, retryAt: 0 };
+      }
+      if (warm.pending || warm.done || Date.now() < warm.retryAt) return;
+      warm.pending = true;
+      var finishWarm = function (data) {
+        warm.pending = false;
+        warm.retryAt = Date.now() + 30000;
         var current = typeof episodePrefetch.peek === 'function' ? episodePrefetch.peek() : null;
-        if (!data || activePlayback !== playback || playback.generation !== generation || generation !== feedGeneration ||
+        if (!data || activePlayback !== playback || playback.engagementWarm !== warm || playback.generation !== generation || generation !== feedGeneration ||
             accountEpoch !== owner || !current || !current.target || current.target.series_id !== target.series_id ||
             current.target.vid !== target.vid) return;
+        warm.done = true;
         prewarmEpisodeCover({ series_id: target.series_id, vid: target.vid, episode: targetEpisode }, data, playback);
-      });
+      };
+      engagement.prewarm(target).then(finishWarm, function () { finishWarm(null); });
     }
   }
   function cancelFullEpisodePrefetchForPlayback(playback) {
@@ -6194,7 +6486,7 @@
       }
     }
     hero.__preparedTransitionHold = null;
-    hero.classList.remove('is-prepared-transition-hold');
+    if (hero.classList.contains('is-prepared-transition-hold')) hero.classList.remove('is-prepared-transition-hold');
   }
   function beginPreparedTransitionHold(item, episode, generation, sourceGeneration, nativeAtSwitch, capturedLastFrame) {
     if (nativeAtSwitch || !capturedLastFrame || typeof androidShell === 'undefined' || !androidShell || webosShell || !prefetchedEpisodeHint || !episodePrefetch.readyDataFor ||
@@ -6233,10 +6525,12 @@
       cover.__coverLoader = null;
       cover.__coverSource = '';
       cover.__episodeTarget = null;
-      cover.style.backgroundImage = 'none';
-      cover.classList.remove('is-ready');
+      if (cover.style.backgroundImage !== 'none') cover.style.backgroundImage = 'none';
+      if (cover.classList.contains('is-ready')) cover.classList.remove('is-ready');
     }
-    if (hero) hero.classList.remove('is-episode-cover', 'is-native-frame-revealing', 'is-native-media3-episode-transition', 'is-native-mpv-episode-transition', 'is-native-mpv-source-unloaded');
+    if (hero && (hero.classList.contains('is-episode-cover') || hero.classList.contains('is-native-frame-revealing') ||
+        hero.classList.contains('is-native-media3-episode-transition') || hero.classList.contains('is-native-mpv-episode-transition') ||
+        hero.classList.contains('is-native-mpv-source-unloaded'))) hero.classList.remove('is-episode-cover', 'is-native-frame-revealing', 'is-native-media3-episode-transition', 'is-native-mpv-episode-transition', 'is-native-mpv-source-unloaded');
   }
   function prewarmEpisodeCover(target, data, playback) {
     if (!target || !data || !data.episode_cover || activePlayback !== playback || playback.generation !== feedGeneration ||
@@ -7064,6 +7358,7 @@
     var launchFromCard = shouldAutoCinemaForLaunch(pageMode(), returnFocus, startOptions);
     if (typeof notificationHidePopup === 'function') notificationHidePopup();
     var recommendation = rememberRecommendation();
+    if (typeof capturePagedViews === 'function') capturePagedViews();
     allPagers.forEach(function (pager) { pager.cancel(); });
     if (!isPlaybackPage()) resetPlayerUI();
     if (pageMode() !== 'player') {
@@ -7079,6 +7374,7 @@
     mainSurface.classList.remove('has-search', 'has-placeholder', 'has-workspace');
     hideWorkspacePages();
     searchPage.classList.add('is-hidden');
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
     if (searchDiscovery) searchDiscovery.hide(true);
     pagePlaceholder.classList.add('is-hidden');
     document.getElementById('page-context').textContent = uiText('ui.back', '← 返回');
@@ -7112,6 +7408,7 @@
       var reminder = focusables('.follow-notification-play').filter(function (node) { return node.dataset.focus === target.dataset.focus; })[0];
       goFocus(reminder || firstNotificationFocus());
     } else if (target && document.contains(target)) goFocus(target);
+    else if (target && target.dataset && target.dataset.focus && typeof matchingFocus === 'function') goFocus(matchingFocus(mainSurface, target.dataset.focus) || firstContentFocus());
     else goFocus(firstContentFocus());
   }
 
@@ -7216,7 +7513,7 @@
       var image = document.createElement('img');
       image.className = 'search-result-card-image';
       image.loading = 'lazy';
-      setCover(image, item);
+      setCover(image, item, true);
       var title = document.createElement('span');
       title.className = 'search-result-card-title';
       setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
@@ -8254,6 +8551,7 @@
       }).then(function () { if (radarRequest === request) radarRequest = null; });
   }
   function setRankView(view, focusAfter) {
+    if (typeof capturePagedViews === 'function') capturePagedViews();
     rankView = view === 'radar' ? 'radar' : 'official';
     var radar = rankView === 'radar';
     document.getElementById('rank-official-controls').classList.toggle('is-hidden', radar);
@@ -8262,6 +8560,7 @@
     document.querySelectorAll('.rank-view-tab').forEach(function (node) { var active = node.dataset.rankView === rankView; node.classList.toggle('is-active', active); node.setAttribute('aria-pressed', String(active)); });
     if (radarData) renderRadar();
     if (radar) loadRadar(false);
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
     if (focusAfter !== false) goFocus(radar ? firstRadarViewTab() || firstRadarOfficialTab() || firstRankView() : firstVisible('.rank-tab.is-active') || firstRankTab());
   }
 
@@ -8290,7 +8589,7 @@
       rank.textContent = String(item.rank || index + 1);
       var image = document.createElement('img');
       image.className = 'rank-row-image';
-      setCover(image, item);
+      setCover(image, item, true);
       var copy = document.createElement('span');
       copy.className = 'rank-row-copy';
       var title = document.createElement('span');
@@ -8346,7 +8645,7 @@
     (items || []).forEach(function (item) {
       var card = document.createElement('button');
       card.className = 'follow-card'; card.dataset.focus = 'follow-' + item.series_id;
-      var image = document.createElement('img'); image.className = 'follow-card-image'; setCover(image, item);
+      var image = document.createElement('img'); image.className = 'follow-card-image'; setCover(image, item, true);
       var copy = document.createElement('span'); copy.className = 'follow-card-copy';
       var title = document.createElement('strong'); setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
       var watched = item.latest_watched_episode || (libraryEntry(item.series_id) || {}).episode || 0;
@@ -8366,7 +8665,7 @@
       card.dataset.focus = prefix + item.series_id;
       var poster = document.createElement('span'); poster.className = 'new-card-poster drama-poster';
       var image = document.createElement('img');
-      image.className = 'new-card-image'; setCover(image, item);
+      image.className = 'new-card-image'; setCover(image, item, true);
       var episodeCount = document.createElement('span'); episodeCount.className = 'new-card-episodes'; episodeCount.textContent = item.episode_count ? uiText('ui.totalEpisodes', '共{count}集', { count: item.episode_count }) : '';
       poster.appendChild(image); if (episodeCount.textContent) poster.appendChild(episodeCount); updatePosterSeason(poster, item);
       var title = document.createElement('span'); title.className = 'new-card-title'; setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
@@ -8566,7 +8865,7 @@
       }
       var row = document.createElement('div'); row.className = 'publication-row ' + (reservations ? 'reservation-row' : 'calendar-row'); row.tabIndex = 0; row.dataset.reservationId = item.reservation_id || '';
       row.dataset.focus = (reservations ? 'reservation-' : 'calendar-') + (item.reservation_id || item.series_id); row.__item = item;
-      var image = document.createElement('img'); image.loading = 'lazy'; setCover(image, item); row.appendChild(image);
+      var image = document.createElement('img'); image.loading = 'lazy'; setCover(image, item, true); row.appendChild(image);
       var copy = document.createElement('div'); copy.className = 'publication-copy';
       var title = document.createElement('strong'); setContentText(title, item.title);
       var meta = document.createElement('span'); meta.textContent = dramaMeta(item);
@@ -8647,7 +8946,7 @@
         row.appendChild(rank);
       }
       var image = document.createElement('img');
-      image.loading = 'lazy'; setCover(image, item); row.appendChild(image);
+      image.loading = 'lazy'; setCover(image, item, showRank); row.appendChild(image);
       var copy = document.createElement('div'); copy.className = 'publication-copy';
       var title = document.createElement('strong'); setContentText(title, item.title || uiText('ui.unnamedDrama', '未命名短剧'));
       var meta = document.createElement('span'); meta.textContent = (item.tags || []).slice(0, 3).join(' · ') || uiText('ui.newDrama', '新剧');
@@ -8750,12 +9049,14 @@
     document.getElementById('new-reservation-pagination').classList.toggle('is-hidden', !reservation);
   }
   function switchNewMode(mode) {
+    if (typeof capturePagedViews === 'function') capturePagedViews();
     newMode = mode === 'calendar' || mode === 'reservation' ? mode : 'recommend';
     document.querySelectorAll('.new-tab').forEach(function (node) { node.classList.toggle('is-active', node.dataset.newMode === newMode); });
     newPager.cancel(); calendarPager.cancel(); reservationRankPager.cancel(); renderNewMode();
     if (newMode === 'calendar') { if (!calendarPager.loaded) loadCalendar(); else queueTailCheck(); }
     else if (newMode === 'reservation') { if (!reservationRankPager.loaded) loadReservationRank(); else queueTailCheck(); }
     else { if (!newPager.loaded) loadNew(); else queueTailCheck(); }
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
   }
   function renderReservations(mode, restoring) {
     reservationMode = mode || reservationMode;
@@ -8803,6 +9104,7 @@
     return firstVisible('.follow-action') || firstVisible('.follow-card') || firstVisible('#follow-pagination .list-retry');
   }
   function switchFollowView(view, shouldFocus, restoring) {
+    if (typeof capturePagedViews === 'function') capturePagedViews();
     followView = view === 'notifications' || view === 'reservations' ? view : 'follow';
     var reservations = followView === 'reservations';
     var showNotifications = followView === 'notifications';
@@ -8835,6 +9137,7 @@
     } else {
       queueTailCheck();
     }
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
     if (shouldFocus !== false) goFocus(firstFollowViewFocus() || firstVisible('.follow-tab.is-active'));
   }
 
@@ -9641,6 +9944,23 @@
     } else { video.pause(); showPlaybackFeedback('pause'); }
   }
 
+  function releaseAndroidPlaybackPageMedia(video) {
+    video.classList.remove('has-source');
+    video.removeAttribute('src');
+    // Clearing a native adapter source already stops that session. Another
+    // load() would issue a redundant native begin; HTML5 still needs load()
+    // to release its decoder and buffered media.
+    var adapter = typeof window !== 'undefined' ? window.HongguoNativePlaybackAdapter : null;
+    if (adapter && typeof adapter.isNative === 'function' && adapter.isNative()) {
+      if (typeof adapter.retireIdlePlayer === 'function') adapter.retireIdlePlayer();
+      return;
+    }
+    // The HTML5-through-native adapter setter can assign an empty src string.
+    // Remove the real attribute too, so load() does not request the page URL.
+    if (adapter && typeof adapter.domVideo === 'function') adapter.domVideo().removeAttribute('src');
+    video.load();
+  }
+
   function activatePage(item, restoring) {
     cancelSearchSuggestionActivation();
     var priorPage = pageMode();
@@ -9660,6 +9980,7 @@
     if (typeof watchStatisticsView !== 'undefined' && watchStatisticsView && watchStatisticsView.isOpen()) closeWatchStatistics(false);
     if (portraitBackdrop) portraitBackdrop.reset();
     if (accountQR && accountQR.snapshot().active && item.dataset.page !== 'account') cancelAccountQR(false);
+    if (typeof setTvQuickControlsSuppressed === 'function' && (!restoring || priorPage !== item.dataset.page)) setTvQuickControlsSuppressed(false);
     if (item.dataset.page === 'recommend' && pageMode() === 'recommend') {
       if (!restoring) { revealControls(); goFocus(firstContentFocus()); }
       return;
@@ -9677,11 +9998,21 @@
     var recommendation = rememberRecommendation();
     rememberWatchingReturn();
     settleRecommendationSave(recommendation, saveProgress(true));
+    if (typeof capturePagedViews === 'function') capturePagedViews();
     allPagers.forEach(function (pager) { pager.cancel(); });
     activePlayback = null;
     ++feedGeneration;
-    document.getElementById('hero-video').pause();
+    var departingVideo = document.getElementById('hero-video');
+    departingVideo.pause();
     resetPlayerUI();
+    // After saving the resume checkpoint and invalidating pending playback,
+    // release Android decoder/buffer resources on departure to a non-player
+    // page. In-page episode/source transitions keep their existing reuse path.
+    if (typeof androidShell !== 'undefined' && androidShell &&
+        (priorPage === 'recommend' || priorPage === 'player') &&
+        item.dataset.page && item.dataset.page !== 'recommend' && item.dataset.page !== 'player') {
+      releaseAndroidPlaybackPageMedia(departingVideo);
+    }
     document.querySelectorAll('.side-item').forEach(function (node) { node.classList.toggle('is-active', node === item); });
     var label = item.querySelector('[data-i18n]');
     shell.dataset.mode = item.dataset.page || 'recommend';
@@ -9763,6 +10094,7 @@
     document.getElementById('page-placeholder-copy').textContent = uiText('ui.pageNotReady', '这个页面的数据和交互正在接入。');
     showNotice(uiText('ui.pageEntered', '{page}页面已进入，下一步接入对应数据。', { page: label ? label.textContent : uiText('ui.page', '页面') }));
     }
+    if (typeof refreshPagedViews === 'function') refreshPagedViews();
     if (typeof syncPhoneSearch === 'function') syncPhoneSearch();
     if (!restoring) goFocus(firstContentFocus());
   }
@@ -9834,6 +10166,7 @@
     if (zone === 'sidebar') clearTimeout(controlsTimer);
     else if (isPlaybackPage() && ['controls', 'timeline', 'actions', 'channels'].indexOf(zone) >= 0) revealControls();
     else if (isPlaybackPage() && zone === 'feed') scheduleControlsHide();
+    if (typeof syncTvQuickControls === 'function') syncTvQuickControls();
     if (!scanModalOpen() && !accountKeypadOpen() && !detailModalOpen && !(typeof actorWorksOpen !== 'undefined' && actorWorksOpen) && !confirmOpen && !playerOptionsOpen && !(typeof playbackCommandMenuOpen !== 'undefined' && playbackCommandMenuOpen) && !discussionOpen && zone !== 'sidebar') {
       lastContentFocus = event.target;
       lastPageFocus[pageMode()] = event.target;
@@ -10089,6 +10422,11 @@
     confirmOperation().then(function (ok) { if (generation !== confirmationGeneration) return; button.disabled = false; if (ok && confirmOpen) closeConfirmation(); });
   });
   document.getElementById('hero-feed-focus').addEventListener('click', toggleVideo);
+  document.getElementById('tv-quick-fullscreen').addEventListener('click', function () {
+    if (!tvQuickControlsVisible()) return;
+    toggleCinema();
+    goFocus(document.getElementById('hero-feed-focus'));
+  });
   installRecommendationGestures();
   if (desktopShell && window.HongguoPlaybackPointer) {
     window.HongguoPlaybackPointer.attach(document.getElementById('hero'), {
@@ -10565,6 +10903,8 @@
     }
   });
   media.addEventListener('emptied', updatePlaybackControls);
+  media.addEventListener('progress', function () { if (typeof updatePlaybackBuffer === 'function' && !shell.classList.contains('is-controls-hidden')) updatePlaybackBuffer(); });
+  media.addEventListener('seeking', function () { if (typeof updatePlaybackBuffer === 'function') updatePlaybackBuffer(); });
   media.addEventListener('waiting', function () {
     resetNextSeasonHint();
     if (!activePlayback) return;
@@ -10938,7 +11278,7 @@
     var button = document.getElementById('player-enable-repair');
     var show = !!(failed && !repairRetrying && playbackRepair && activePlayback && playbackRepair.eligible(activePlayback.preparationError));
     if (!show && document.activeElement === button) goFocus(document.getElementById('player-retry'));
-    button.classList.toggle('is-hidden', !show);
+    if (button.classList.contains('is-hidden') !== !show) button.classList.toggle('is-hidden', !show);
   }
   function renderPlaybackRepair(state) {
     var view = window.HongguoPlaybackRepair.view(state);
@@ -11032,11 +11372,21 @@
     return true;
   }
 
+  function renderDesktopUpdatePath(data) {
+    var row = document.getElementById('desktop-update-path');
+    var file = document.getElementById('desktop-update-file');
+    if (!row || !file) return;
+    var path = data.desktop && data.state === 'ready' && typeof data.file === 'string' ? data.file : '';
+    row.classList.toggle('is-hidden', !path);
+    if (file.textContent !== path) file.textContent = path;
+  }
+
   var appUpdates = window.HongguoAppUpdates.create({
     bridge: window.HongguoTVUpdates,
     canPrompt: canShowAppUpdate,
     foreground: function () { return !applicationInBackground && !applicationHidden(); },
     render: function (data) {
+      renderDesktopUpdatePath(data);
       var updateAvailable = !!(data.supported && data.update_available);
       document.getElementById("update-sidebar-badge").classList.toggle("is-hidden", !updateAvailable);
       document.getElementById("update-system-badge").classList.toggle("is-hidden", !updateAvailable);
@@ -11214,6 +11564,34 @@
     cancelPendingAutoCinema();
     if (!autoCinemaPreferences.choose(autoCinemaPreferences.enabled() ? 'disabled' : 'enabled')) showNotice(uiText('settings.saveFailed', '设置未能保存，请重试。'));
   });
+  function initTvQuickControlSettings() {
+    var card = document.getElementById('tv-quick-control-settings');
+    if (!card || !tvQuickControlsSupported()) return;
+    card.classList.remove('is-hidden');
+    var status = document.getElementById('tv-quick-control-state');
+    var buttons = card.querySelectorAll('.tv-quick-control-action');
+    function render() {
+      var mode = playbackPreferences.tv_control_mode === 'classic' ? 'classic' : 'quick';
+      Array.prototype.forEach.call(buttons, function (button) {
+        var selected = button.getAttribute('data-mode') === mode;
+        button.classList.toggle('account-primary', selected);
+        button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      });
+    }
+    Array.prototype.forEach.call(buttons, function (button) {
+      button.addEventListener('click', function () {
+        var previous = playbackPreferences.tv_control_mode;
+        playbackPreferences.tv_control_mode = button.getAttribute('data-mode') === 'classic' ? 'classic' : 'quick';
+        if (!savePlaybackPreferences()) {
+          playbackPreferences.tv_control_mode = previous;
+          status.textContent = uiText('settings.saveFailed', '设置未能保存，请重试。');
+        } else status.textContent = '';
+        render();
+        syncTvQuickControls();
+      });
+    });
+    render();
+  }
   function initRecommendationAutoCinemaSettings() {
     var card = document.getElementById('recommendation-auto-cinema-settings');
     var toggle = document.getElementById('recommendation-auto-cinema-toggle');
@@ -11414,6 +11792,46 @@
     if (window.HongguoI18n && typeof window.HongguoI18n.onChange === 'function') window.HongguoI18n.onChange(render);
     render();
   }
+  function initDanmakuOpacitySettings() {
+    var preview = document.getElementById('danmaku-opacity-preview');
+    if (!preview) return;
+    function render() {
+      var value = normalizeDanmakuOpacity(playbackPreferences.danmaku_opacity);
+      document.querySelectorAll('.danmaku-opacity-action').forEach(function (button) {
+        var selected = Number(button.getAttribute('data-opacity')) === value;
+        button.classList.toggle('account-primary', selected);
+        button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      });
+      var line = HongguoDanmakuContent.createLine(document, {
+        text: uiText('settings.danmakuSizeSample', '太精彩了 [笑哭]'), likes: 128
+      }, HongguoEngagement.countText);
+      line.style.opacity = String(value / 100);
+      line.style.fontSize = danmakuFontSize() + 'px';
+      preview.innerHTML = '';
+      preview.appendChild(line);
+      document.getElementById('danmaku-opacity-state').textContent = uiText('settings.danmakuOpacityCurrent', '当前不透明度：{value}%', { value: value });
+    }
+    document.querySelectorAll('.danmaku-opacity-action').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var previous = normalizeDanmakuOpacity(playbackPreferences.danmaku_opacity);
+        var next = normalizeDanmakuOpacity(Number(button.getAttribute('data-opacity')));
+        if (next === previous) return;
+        playbackPreferences.danmaku_opacity = next;
+        if (!savePlaybackPreferences()) {
+          playbackPreferences.danmaku_opacity = previous;
+          document.getElementById('danmaku-opacity-state').textContent = uiText('settings.saveFailed', '设置未能保存，请重试。');
+          return;
+        }
+        // Set opacity on the composite layer, not individual moving lines.
+        // Text, outline, emoji and likes remain one visual unit; no lane resets.
+        applyDanmakuOpacity();
+        render();
+      });
+    });
+    if (window.HongguoI18n && typeof window.HongguoI18n.onChange === 'function') window.HongguoI18n.onChange(render);
+    applyDanmakuOpacity();
+    render();
+  }
   function initEpisodePrefetchSettings() {
     episodePrefetchSettings = HongguoEpisodePrefetchSettings.create({
       platform: episodePrefetchPlatform(),
@@ -11503,12 +11921,14 @@
   goFocus(document.querySelector('.side-item.is-active'));
   playbackMenuHintSeen = readPlaybackMenuHintSeen();
   restorePlaybackPreferences();
+  initTvQuickControlSettings();
   initEpisodePrefetchSettings();
   initWebOSMSE();
   initWebOSExtras();
   initPortraitBackground();
   initDanmakuRegionSettings();
   initDanmakuSizeSettings();
+  initDanmakuOpacitySettings();
   loadStatus();
   libraryReady = loadLibrary();
   pollAccount();

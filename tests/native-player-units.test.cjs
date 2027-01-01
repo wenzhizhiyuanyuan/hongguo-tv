@@ -71,6 +71,7 @@ function fixture(engine = 'webview_media3', options = {}) {
     buffered: { get length() { return domVideo.bufferedEnd > 0 ? 1 : 0; }, start() { return 0; }, end() { return domVideo.bufferedEnd; } },
     classList: {
       toggle(name, on) { if (on) classNames.add(name); else classNames.delete(name); },
+      remove(name) { classNames.delete(name); },
       contains(name) { return classNames.has(name); }
     },
     addEventListener(name, listener) { (listeners[name] ||= []).push(listener); },
@@ -138,6 +139,55 @@ function fixture(engine = 'webview_media3', options = {}) {
     emit(name, event = {type: name, target: domVideo}) { (listeners[name] || []).slice().forEach(listener => listener(event)); }
   };
 }
+
+function releasePlaybackPage(f) {
+  const start = appSource.indexOf('  function releaseAndroidPlaybackPageMedia(');
+  const end = appSource.indexOf('  function activatePage(', start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(appSource.slice(start,end) + '\nreleaseAndroidPlaybackPageMedia(document.getElementById("hero-video"));',f.context);
+}
+
+test('Android page departure stops native source exactly once and keeps route and resume capabilities', async () => {
+  for (const mode of ['media3','auto','mpv']) {
+    const f = fixture(mode === 'mpv' ? 'mpv' : 'webview_media3', {defaultPlaybackMode:mode});
+    const video = f.document.getElementById('hero-video');
+    const previous = activateNative(f);
+    video.pause();
+    const starts = f.bridge.begins;
+    const stops = f.bridge.stops;
+    releasePlaybackPage(f);
+    assert.equal(video.getAttribute('src'),null);
+    assert.equal(f.bridge.stops,stops+1);
+    assert.equal(f.bridge.begins,starts,'clearing native source must not issue a redundant begin');
+    f.context.window.HongguoNativePlayback.event(previous,'playing',{});
+    assert.equal(video.paused,true,'old callback cannot reactivate a departed session');
+    assert.equal(f.bridge.playbackMode(),mode);
+    video.src='/media/new.mp4';
+    f.context.window.HongguoNativePlaybackAdapter.setStartPosition(26);
+    video.load();
+    await video.play();
+    if (mode === 'auto') f.context.window.HongguoNativePlaybackAdapter.enableNative();
+    assert.equal(f.bridge.lastPayload.start_position,26);
+  }
+});
+
+test('Android page departure unloads HTML5 without starting native playback or changing the chosen route', async () => {
+  const f=fixture('webview_media3',{defaultPlaybackMode:'auto'});
+  const video=f.document.getElementById('hero-video');
+  video.src='/media/old.mp4';
+  video.load();
+  await video.play();
+  f.domVideo.readyState=3; f.domVideo.currentTime=39;
+  video.pause();
+  releasePlaybackPage(f);
+  assert.equal(video.getAttribute('src'),null);
+  assert.equal(f.domVideo.src,'');
+  assert.equal(f.domVideo.readyState,0);
+  assert.equal(f.domVideo.currentTime,0);
+  assert.equal(f.bridge.plays,0);
+  assert.equal(f.bridge.begins,0);
+  assert.equal(f.bridge.playbackMode(),'auto');
+});
 
 function activateNative(f) {
   const proxy = f.document.getElementById('hero-video');
@@ -1162,4 +1212,19 @@ test('standard default is Media3, retains bounded HTML5 fallback and explicit HT
   assert.equal(states.at(-1).defaultMode,'media3');
   assert.equal(states.at(-1).mode,'auto');
   assert.match(states.at(-1).message,/HTML5 优先/);
+});
+
+test('Media3 bufferedPosition uses the existing progress event in milliseconds; stale IDs, seeks and absent data cannot masquerade as buffered video',()=>{
+ const f=fixture('webview_media3');const id=activateNative(f);const video=f.document.getElementById('hero-video');const p=f.context.window.HongguoNativePlayback;
+ p.progress(id,10000,100000,20000);assert.equal(video.buffered.length,1);assert.equal(video.buffered.start(0),10);assert.equal(video.buffered.end(0),20);
+ p.progress('obsolete',10000,100000,90000);assert.equal(video.buffered.end(0),20);
+ video.currentTime=60;assert.equal(video.buffered.length,0);
+ p.progress(id,60000,100000);assert.equal(video.buffered.length,0);
+ p.progress(id,60000,100000,120000);assert.equal(video.buffered.end(0),100);
+ video.src='/media/new.mp4';assert.equal(video.buffered.length,0);
+});
+test('HTML5 Android proxy exposes genuine DOM time ranges while MPV omits unknown cache end',()=>{
+ const html=fixture();assert.equal(html.document.getElementById('hero-video').buffered,html.domVideo.buffered);
+ const f=fixture('mpv');const id=activateNative(f);const p=f.context.window.HongguoNativePlayback;
+ p.progress(id,10000,100000,90000);assert.equal(f.document.getElementById('hero-video').buffered.length,0);
 });

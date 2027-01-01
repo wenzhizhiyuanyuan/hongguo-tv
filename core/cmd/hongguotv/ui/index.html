@@ -456,6 +456,12 @@
           <div class="app-update-actions"><button class="recommendation-direction-action account-action" data-mode="all" data-focus="recommendation-direction-all" aria-pressed="false" data-i18n="settings.recommendationDirectionAll">全部剧</button><button class="recommendation-direction-action account-action" data-mode="landscape" data-focus="recommendation-direction-landscape" aria-pressed="false" data-i18n="settings.recommendationDirectionLandscape">仅横屏剧</button><button class="recommendation-direction-action account-action" data-mode="portrait" data-focus="recommendation-direction-portrait" aria-pressed="false" data-i18n="settings.recommendationDirectionPortrait">仅竖屏剧</button></div>
           <p id="recommendation-direction-state" role="status" aria-live="polite"></p>
         </div>
+        <div class="settings-card app-update-card is-hidden" id="tv-quick-control-settings" data-settings-group="playback">
+          <h2 data-i18n="settings.tvControlMode">播放控制方式</h2>
+          <p data-i18n="settings.tvControlModeDescription">中央快捷键只在非全屏播放区域显示，保留原控制栏、上下切换及清屏逻辑。可随时切回经典方式。</p>
+          <div class="app-update-actions"><button class="tv-quick-control-action account-action account-primary" data-mode="quick" data-focus="tv-control-quick" aria-pressed="true" data-i18n="settings.tvControlModeQuick">中央快捷键</button><button class="tv-quick-control-action account-action" data-mode="classic" data-focus="tv-control-classic" aria-pressed="false" data-i18n="settings.tvControlModeClassic">经典方式</button></div>
+          <p id="tv-quick-control-state" role="status" aria-live="polite"></p>
+        </div>
         <div class="settings-card app-update-card is-hidden" id="auto-cinema-settings" data-settings-group="playback">
           <h2 data-i18n="settings.autoCinema">播放时隐藏侧边栏</h2>
           <p data-i18n="settings.autoCinemaDescription">从卡片进入单剧播放后隐藏左侧菜单。播放控件和自动清屏沿用现有逻辑，推荐页不受影响。</p>
@@ -497,6 +503,24 @@
             <button class="danmaku-size-action account-action" data-size="200" data-focus="danmaku-size-200" aria-pressed="false" data-i18n="settings.danmakuSize200">200% 特大</button>
           </div>
           <p id="danmaku-size-state" role="status" aria-live="polite"></p>
+        </div>
+        <div class="settings-card app-update-card" id="danmaku-opacity-settings" data-settings-group="danmaku">
+          <h2 data-i18n="settings.danmakuOpacity">弹幕不透明度</h2>
+          <p data-i18n="settings.danmakuOpacityDescription">降低不透明度以减少对画面的遮挡。100% 保持原样。</p>
+          <div class="danmaku-size-preview" id="danmaku-opacity-preview" role="img" data-i18n-aria-label="settings.danmakuOpacityPreview" aria-label="弹幕不透明度预览"></div>
+          <div class="app-update-actions danmaku-opacity-actions">
+            <button class="danmaku-opacity-action account-action" data-opacity="100" data-focus="danmaku-opacity-100" aria-pressed="true">100%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="90" data-focus="danmaku-opacity-90" aria-pressed="false">90%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="80" data-focus="danmaku-opacity-80" aria-pressed="false">80%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="70" data-focus="danmaku-opacity-70" aria-pressed="false">70%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="60" data-focus="danmaku-opacity-60" aria-pressed="false">60%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="50" data-focus="danmaku-opacity-50" aria-pressed="false">50%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="40" data-focus="danmaku-opacity-40" aria-pressed="false">40%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="30" data-focus="danmaku-opacity-30" aria-pressed="false">30%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="20" data-focus="danmaku-opacity-20" aria-pressed="false">20%</button>
+            <button class="danmaku-opacity-action account-action" data-opacity="10" data-focus="danmaku-opacity-10" aria-pressed="false">10%</button>
+          </div>
+          <p id="danmaku-opacity-state" role="status" aria-live="polite"></p>
         </div>
         <div class="settings-card app-update-card is-hidden" id="episode-prefetch-settings" data-settings-group="playback">
           <h2 data-i18n="settings.episodePrefetch">下一集预取方式</h2>
@@ -565,6 +589,7 @@
           <p><span data-i18n="settings.currentVersion">当前版本 </span><strong id="app-current-version" data-i18n="ui.readingVersion">读取中…</strong></p>
           <p id="app-update-state" role="status" aria-live="polite" data-i18n="ui.updateDefault">启动后每小时自动检查一次，播放时不打扰。</p>
           <div class="app-update-actions"><button class="app-update-action account-action" id="app-check-update" data-focus="app-check-update" data-i18n="settings.checkUpdates">检查更新</button><button class="app-update-action account-action is-hidden" id="desktop-download-update" data-focus="desktop-download-update" data-i18n="ui.downloadZip">下载更新 ZIP</button><button class="app-update-action account-action is-hidden" id="desktop-open-update-folder" data-focus="desktop-open-update-folder" data-i18n="settings.openFolder">打开所在文件夹</button><button class="app-update-action account-action is-hidden" id="app-open-licenses" data-focus="app-open-licenses" data-i18n="settings.licenses">开源许可</button></div>
+          <p id="desktop-update-path" class="desktop-update-path is-hidden"><span data-i18n="settings.updateZipPath">更新 ZIP 保存路径：</span><code id="desktop-update-file"></code></p>
           <pre id="desktop-update-notes" class="desktop-update-notes is-hidden"></pre>
         </div>
           </div>
@@ -628,7 +653,8 @@
           <div id="hero-transition" class="hero-transition" aria-hidden="true"><div id="hero-backdrop" class="hero-backdrop"></div><div id="hero-loading-poster" class="hero-loading-poster"></div><div id="hero-episode-cover" class="hero-episode-cover"></div><canvas id="hero-last-frame" class="hero-last-frame" width="0" height="0" aria-hidden="true"></canvas></div>
           <video id="hero-video" class="hero-video" playsinline preload="metadata"></video>
           <div id="danmaku-layer" class="danmaku-layer" aria-hidden="true"></div>
-          <button class="hero-feed-focus" id="hero-feed-focus" data-focus="hero-feed" aria-label="当前推荐短剧" data-i18n-aria-label="hero.currentDrama"></button>
+          <button class="hero-feed-focus" id="hero-feed-focus" data-focus="hero-feed" aria-label="当前推荐短剧" data-i18n-aria-label="hero.currentDrama"><span class="tv-quick-content" aria-hidden="true"><span class="tv-quick-circle"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-play" xlink:href="#icon-play"></use></svg></span><span class="tv-quick-label" data-i18n="ui.play">播放</span></span></button>
+          <button type="button" class="tv-quick-fullscreen is-hidden" id="tv-quick-fullscreen" data-focus="tv-quick-fullscreen" aria-label="全屏" data-i18n-aria-label="ui.fullscreen"><span class="tv-quick-content"><span class="tv-quick-circle"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-fullscreen" xlink:href="#icon-fullscreen"></use></svg></span><span class="tv-quick-label" data-i18n="ui.fullscreen">全屏</span></span></button>
           <div class="hero-placeholder" id="hero-placeholder">
             <div class="placeholder-kicker" data-i18n="app.name">红果短剧</div>
             <h1 id="hero-placeholder-title" data-i18n="hero.loadingRecommendations">正在读取推荐</h1>
@@ -659,7 +685,7 @@
         <div class="bottom-controls" data-focus-zone="controls" aria-label="播放控制" data-i18n-aria-label="hero.playbackControls">
           <div class="playback-timeline">
             <span class="time-label">00:00 / --:--</span>
-            <button class="control-button progress-track" id="control-progress" data-focus="control-progress" role="slider" aria-label="播放进度" data-i18n-aria-label="hero.playbackProgress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" disabled><span></span></button>
+            <button class="control-button progress-track" id="control-progress" data-focus="control-progress" role="slider" aria-label="播放进度" data-i18n-aria-label="hero.playbackProgress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" disabled><i id="control-buffered" aria-hidden="true"></i><span></span></button>
           </div>
           <div class="playback-buttons">
           <button class="control-button has-icon" data-action="pause" data-focus="control-pause" aria-label="播放" data-i18n-aria-label="common.play"><span class="control-content"><svg aria-hidden="true" focusable="false"><use href="#icon-play" xlink:href="#icon-play"></use></svg><span class="control-label" data-i18n="common.play">播放</span></span></button>
@@ -779,6 +805,7 @@
     </div>
   </section>
   <script src="/pagination.js"></script>
+  <script src="/list-images.js"></script>
   <script src="/episode-prefetch.js"></script>
   <script src="/end-recommendations.js"></script>
   <script src="/next-season-hint.js"></script>
@@ -822,6 +849,7 @@
   <script src="/recommended-apps.js"></script>
   <script src="/windows-wasm-player.js"></script>
   <script src="/ai-search.js"></script>
+  <script src="/playback-buffer.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
